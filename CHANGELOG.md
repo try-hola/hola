@@ -75,6 +75,27 @@ the [releases page](https://github.com/try-hola/hola/releases).
   Authentik 2025.12 upgrade, the `ak-migrated-role--user-<pk>` roles); Hola leaves them in
   place. See [OPERATIONS.md](docs/OPERATIONS.md#upgrade-note-hola-may-add-permissions-to-its-own-authentik-provisioner-account).
 
+### Fixed
+
+- **Apps that sign in over LDAP can bind again** (#862). Hola gave its LDAP provider the
+  implicit-consent authorization flow as its bind flow. The LDAP outpost runs that flow for every
+  bind, without a signed-in user, and Authentik refuses an authorization flow to such a request
+  ("Flow does not apply to current user."), so every bind answered "invalid credentials" (result
+  code 49). The provider now binds through `default-authentication-flow`. On start-up, Hola moves
+  an existing provider that still has the implicit-consent flow onto it, and leaves a bind flow an
+  operator chose alone (#918).
+- **An app's first start after a server restart no longer fails on a slow Authentik
+  permission write.** The first Authentik call after a restart sets up the provisioner's
+  token, and that set-up assigned the whole permission set again each time. Authentik applies
+  such a write one permission at a time, and on a real host it ran past the 5-second bound on
+  all four attempts, so the recovery start that made the call failed. Hola now reads what the
+  role already holds and assigns only what is missing, so a start after the first writes
+  nothing. A permission write has its own bound, `HOLA_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS`
+  (default 60000), and one that runs past it is not repeated. See
+  [OPERATIONS.md](docs/OPERATIONS.md#when-authentik-is-slow-or-restarting). `bin/vm-qualify
+  --phase mcp` now keeps the `authentik-server`, `authentik-worker` and `hola-server` logs
+  around a failed case, redacted, and lists them in the report (#919).
+
 ## 0.11.0-rc.28 (`cli-v0.11.0-rc.28`), 2027-01-01
 
 ### Changed

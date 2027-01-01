@@ -53,7 +53,8 @@ function json(body: unknown, status = 200): Response {
 /** `existingOutpost` toggles between the fresh-provision and reuse paths. */
 function installFetch(
   opts: {
-    existingProvider?: boolean;
+    /** `true`, or the provider with the bind flow (`authorization_flow`) it holds. */
+    existingProvider?: boolean | { authorization_flow: string };
     existingOutpost?: { providers: number[] } | null;
     existingApplication?: { provider: number } | null;
     tokenKey?: string;
@@ -70,12 +71,21 @@ function installFetch(
     if (fromRbac) return fromRbac;
 
     if (method === 'GET' && url.pathname === '/api/v3/providers/ldap/') {
-      return json({ results: opts.existingProvider ? [{ pk: 99, name: 'hola-ldap' }] : [] });
+      const flow = typeof opts.existingProvider === 'object' ? opts.existingProvider : {};
+      return json({ results: opts.existingProvider ? [{ pk: 99, name: 'hola-ldap', ...flow }] : [] });
+    }
+    if (method === 'PATCH' && url.pathname === '/api/v3/providers/ldap/99/') {
+      return json({ pk: 99, name: 'hola-ldap', ...body });
     }
     if (method === 'GET' && url.pathname.startsWith('/api/v3/flows/instances/')) {
-      // Distinct pks per slug so the assertions prove BOTH flows were resolved.
+      // Distinct pks per slug so the assertions prove which flow was resolved.
       const slug = url.pathname.split('/').filter(Boolean).pop() ?? '';
-      return json({ pk: slug.includes('invalidation') ? 'flow-invalidation' : 'flow-authorization' });
+      const pk = slug.includes('invalidation')
+        ? 'flow-invalidation'
+        : slug === 'default-authentication-flow'
+          ? 'flow-authentication'
+          : 'flow-authorization';
+      return json({ pk });
     }
     if (method === 'POST' && url.pathname === '/api/v3/providers/ldap/') {
       return json({ pk: 99 }, 201);
@@ -144,13 +154,17 @@ describe('ensureLdapOutpost', () => {
     // Provider carries the configured base DN and BOTH resolved flows.
     // invalidation_flow is required on providers from Authentik 2024.10 —
     // omitting it 400s, which silently leaves the outpost unprovisioned.
+    // authorization_flow is the BIND flow, which the outpost runs unauthenticated
+    // for every bind: it has to be the authentication flow, since an authorization
+    // flow requires an authenticated user and refuses every bind.
     const createProvider = find('POST', '/api/v3/providers/ldap/');
     expect(createProvider?.body).toMatchObject({
       name: 'hola-ldap',
       base_dn: 'dc=hola,dc=internal',
-      authorization_flow: 'flow-authorization',
+      authorization_flow: 'flow-authentication',
       invalidation_flow: 'flow-invalidation',
     });
+    expect(find('GET', '/api/v3/flows/instances/default-authentication-flow/')).toBeDefined();
 
     // Looked up with the same filter every other provider lookup uses; a bare
     // `?name=` is not a supported filter and would not narrow the list.
@@ -214,6 +228,36 @@ describe('ensureLdapOutpost', () => {
     expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
   });
 
+  test('moves a provider an earlier release made off the authorization flow, onto the authentication flow', async () => {
+    installFetch({
+      existingProvider: { authorization_flow: 'flow-authorization' },
+      existingApplication: { provider: 99 },
+      existingOutpost: { providers: [99] },
+    });
+    await new RealAuthentikProvisionerService(CONFIG).ensureLdapOutpost();
+
+    expect(calls.filter((c) => c.method === 'PATCH').map((c) => ({ path: c.path, body: c.body }))).toEqual([
+      { path: '/api/v3/providers/ldap/99/', body: { authorization_flow: 'flow-authentication' } },
+    ]);
+    expect(find('POST', '/api/v3/providers/ldap/')).toBeUndefined();
+  });
+
+  test('leaves a provider on the authentication flow, or on a bind flow an operator chose, alone', async () => {
+    for (const flow of ['flow-authentication', 'flow-operator-ldap-bind']) {
+      calls = [];
+      installFetch({
+        existingProvider: { authorization_flow: flow },
+        existingApplication: { provider: 99 },
+        existingOutpost: { providers: [99] },
+      });
+      await new RealAuthentikProvisionerService(CONFIG).ensureLdapOutpost();
+      expect({ flow, patches: calls.filter((c) => c.method === 'PATCH').map((c) => c.path) }).toEqual({
+        flow,
+        patches: [],
+      });
+    }
+  });
+
   test('re-attaches the provider when an existing outpost lost its binding', async () => {
     installFetch({ existingProvider: true, existingOutpost: { providers: [] } });
     const svc = new RealAuthentikProvisionerService(CONFIG);
@@ -268,7 +312,7 @@ describe('ensureLdapOutpost', () => {
     expect(calls.some((c) => c.path.includes('/assigned_by_users/'))).toBe(false);
   });
 
-  test('a second start changes nothing but the repeated grant', async () => {
+  test('a second start writes nothing', async () => {
     installFetch({
       existingProvider: true,
       existingOutpost: { providers: [99] },
@@ -284,7 +328,7 @@ describe('ensureLdapOutpost', () => {
         .writes()
         .slice(before)
         .map((c) => `${c.method} ${c.path}`),
-    ).toEqual(['POST /api/v3/rbac/permissions/assigned_by_roles/role-1/assign/']);
+    ).toEqual([]);
     expect(rbac.roles.size).toBe(1);
     expect(rbac.groups.size).toBe(1);
   });

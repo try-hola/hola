@@ -389,5 +389,66 @@ for id in "${MCP_CASES[@]}"; do
   fi
 done
 
+# Evidence kept when a case fails (the rc.28 run failed on an Authentik call and kept no Authentik
+# log): authentik-server's, authentik-worker's and hola-server's logs over the case's window,
+# scrubbed by the report's redaction, and listed on the failed case's row.
+# evidence_run <bug> — record one FAILed case in a fresh report, keep its evidence; sets EV (the row).
+evidence_run() {
+  local t0 f
+  rm -rf "$LOG_DIR/mcp/evidence" "$QS_STATE.vm/log-windows"
+  qr_init "$T/ev-report.json" "$CANDIDATE" "" >/dev/null 2>&1
+  qr_add_secret HOLA_API_KEY "$API_KEY"   # as the phase registers it; qr_init starts the list afresh
+  qr_phase mcp ""
+  qr_case mcp-prm-https 1 FAIL "the PRM document is wrong" 3
+  qr_case mcp-unauth-401 1 PASS ok 1
+  MQ_VM_SECRETS_READ=0
+  EV_T0=$(( $(date +%s) - 30 ))
+  EV_RC=0; ( export QS_BUG=$1; mq_save_evidence mcp-prm-https "$EV_T0" ) > "$T/ev.out" 2>&1 || EV_RC=$?
+  f=$(_qr_phase_file)
+  EV=$(jq -c '.cases[] | select(.id == "mcp-prm-https")' "$f")
+  EV_OTHER=$(jq -c '.cases[] | select(.id == "mcp-unauth-401")' "$f")
+}
+evidence_run ""
+if jq -e '[.evidence[].container] == ["authentik-server", "authentik-worker", "hola-server"]
+    and all(.evidence[]; .status == "saved" and .lines == 3 and (.path | startswith("mcp/evidence/mcp-prm-https/")))' <<<"$EV" >/dev/null 2>&1
+then ok; else bad "a failed case does not list the three containers' logs: $EV"; fi
+for c in authentik-server authentik-worker hola-server; do
+  f="$LOG_DIR/mcp/evidence/mcp-prm-https/$c.log"
+  if [[ -s "$f" ]] && grep -q "$c window" "$f"; then ok; else bad "the $c log was not kept at $f"; fi
+  if grep -qF "$QS_API_KEY" "$f" || grep -qF selftest-vm-generated-secret-key "$f"; then bad "the kept $c log holds a secret: $(cat "$f")"; else ok; fi
+  if grep -qF '<redacted:HOLA_API_KEY>' "$f" && grep -qF '<redacted:AUTHENTIK_SECRET_KEY>' "$f"; then ok; else
+    bad "the kept $c log is not redacted by name: $(cat "$f")"; fi
+done
+# The window: from MCP_EVIDENCE_LEAD_SECS before the case started to now, asked of Docker, not cut here.
+if awk -v s=$(( EV_T0 - MCP_EVIDENCE_LEAD_SECS )) -v now="$(date +%s)" 'NF == 3 && $2 == s && $3 >= now - 5 && $3 <= now + 5 { n++ } END { exit n != 3 }' "$QS_STATE.vm/log-windows"
+then ok; else bad "the logs were not asked for the case's window: $(cat "$QS_STATE.vm/log-windows" 2>/dev/null)"; fi
+if jq -e --argjson s $(( EV_T0 - MCP_EVIDENCE_LEAD_SECS )) 'all(.evidence[]; .since == ($s | todate) and (.until | fromdate) > $s)' <<<"$EV" >/dev/null 2>&1
+then ok; else bad "the evidence rows do not record the window: $EV"; fi
+if jq -e 'has("evidence") | not' <<<"$EV_OTHER" >/dev/null 2>&1; then ok; else bad "a passing case was given evidence: $EV_OTHER"; fi
+# The report lists them on the row, and the verdict is what the cases say.
+qr_finish > /dev/null 2>&1
+if jq -e '.verdict == "NOT QUALIFIED" and ([.phases[0].cases[] | select(.id == "mcp-prm-https") | .evidence[].path] | length == 3)' "$T/ev-report.json" >/dev/null 2>&1
+then ok; else bad "report.json does not list the kept logs: $(cat "$T/ev-report.json")"; fi
+# A container Docker cannot read is listed as such, and the others are still kept.
+evidence_run evidence-no-worker
+if (( EV_RC == 0 )) && jq -e '(.evidence[] | select(.container == "authentik-worker") | .status == "docker-logs-failed")
+    and ([.evidence[] | select(.container != "authentik-worker") | .status] == ["saved", "saved"])' <<<"$EV" >/dev/null 2>&1
+then ok; else bad "an unreadable container's log is not listed as such: rc=$EV_RC $EV"; fi
+# A VM that cannot be reached: every entry says so; keeping evidence never fails the run.
+evidence_run evidence-ssh-fails
+if (( EV_RC == 0 )) && jq -e '(.evidence | length == 3) and all(.evidence[]; .status == "ssh-failed")' <<<"$EV" >/dev/null 2>&1
+then ok; else bad "an unreachable VM's evidence is not listed as ssh-failed: rc=$EV_RC $EV"; fi
+# mq_case_failed reads the case's last row: a FAIL keeps evidence, a SKIP or a case never recorded not.
+qr_init "$T/ev-report.json" "$CANDIDATE" "" >/dev/null 2>&1; qr_phase mcp ""
+qr_case mcp-prm-https 1 SKIP "cannot be performed here" 0; qr_case mcp-bounds 1 FAIL "no bound" 2
+if mq_case_failed mcp-bounds; then ok; else bad "mq_case_failed missed a FAIL"; fi
+if mq_case_failed mcp-prm-https; then bad "mq_case_failed took a SKIP for a FAIL"; else ok; fi
+if mq_case_failed mcp-teardown; then bad "mq_case_failed took a case never recorded for a FAIL"; else ok; fi
+# qr_case_evidence refuses anything but an array, and leaves a report without the row unchanged.
+if qr_case_evidence mcp-bounds '{"x":1}' 2>/dev/null; then bad "qr_case_evidence took an object"; else ok; fi
+before=$(cat "$(_qr_phase_file)")
+qr_case_evidence mcp-nosuch-case '[]'
+if [[ "$(cat "$(_qr_phase_file)")" == "$before" ]]; then ok; else bad "qr_case_evidence changed the report for a case never recorded"; fi
+
 echo "mcp-qualify selftest: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]

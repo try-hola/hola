@@ -211,6 +211,13 @@ case "$cmd" in
     # A platform log line carrying the VM's admin key, which the kept copy must not.
     key=$(sed -n 's/^HOLA_API_KEY=//p' "$QUALIFY_ENV_OUT" 2>/dev/null | head -1)
     for svc in server traefik web; do [[ "$cmd" == *" $svc" ]] && echo "2026-12-26T00:00:00Z $svc DELETE /api/deployments/dep1 Authorization: Bearer ${key:-no-key}"; done ;;
+  *"docker logs --timestamps --since"*)
+    # A container's log around a failed mcp case, carrying the VM's admin key, which the kept
+    # copy must not. QS_EV_NOAUTHENTIK: Docker has no such container.
+    key=$(sed -n 's/^HOLA_API_KEY=//p' "$QUALIFY_ENV_OUT" 2>/dev/null | head -1)
+    ctr=$(sed -n 's/.* --until [0-9]* \([a-z-]*\) 2>&1.*/\1/p' <<<"$cmd")
+    if [[ -n "${QS_EV_NOAUTHENTIK:-}" && "$ctr" == authentik-* ]]; then echo "[vm-qualify] docker logs $ctr exited 1"; exit 0; fi
+    echo "2026-12-26T00:00:00Z $ctr GET /api/deployments Authorization: Bearer ${key:-no-key} originalkey123456" ;;
   *"--network container:"*)
     targets=${cmd##*"' sh "}
     if [[ "$cmd" == *CONTROL=ok* ]]; then
@@ -313,7 +320,9 @@ run_q() {
     if [[ -n "${QS_MQSTUB:-}" ]]; then
       for c in "${MCP_CASES[@]}"; do
         case "$c" in mcp-stack-up) f=mq_stack_up_case ;; *) f=${c//-/_}; f=mq_${f#mcp_} ;; esac
-        if [[ "$c" == "${QS_MQSKIP:-}" ]]; then eval "$f() { Q_REASON='cannot be performed here'; return 77; }"; else eval "$f() { q_create; }"; fi
+        if [[ "$c" == "${QS_MQSKIP:-}" ]]; then eval "$f() { Q_REASON='cannot be performed here'; return 77; }"
+        elif [[ " ${QS_MQFAIL:-} " == *" $c "* ]]; then eval "$f() { Q_REASON='failed here'; return 1; }"
+        else eval "$f() { q_create; }"; fi
       done
     fi
     # QS_MQREAL_FREEZE: with QS_MQSTUB, the real mcp-freeze-check runs (the stack-up path), its
@@ -765,6 +774,27 @@ check "mcp: teardown case is not critical" test "$(case_field mcp mcp-teardown c
 QS_MQSTUB=1 QS_MQSKIP=mcp-prm-https run_q mcpskip on --phase mcp
 check "mcp: an unperformable case is a critical SKIP" test "$(case_field mcp mcp-prm-https result)/$(case_field mcp mcp-prm-https critical)" = SKIP/true
 check "mcp: and the verdict is NOT QUALIFIED" test "$rc/$(verdict)" = "1/NOT QUALIFIED"
+check "mcp: a SKIP keeps no container logs" test "$(jq '[.phases[].cases[] | select(has("evidence"))] | length' "$QREPORT")" = 0 -a ! -e "$QS_DIR/logs/mcp/evidence"
+check "mcp: a passing run keeps no container logs" bash -c "test \"\$(jq '[.phases[].cases[] | select(has(\"evidence\"))] | length' '$T/run-mcpok/report.json')\" = 0 && test ! -e '$T/run-mcpok/logs/mcp/evidence'"
+# A FAILed case keeps authentik-server's, authentik-worker's and hola-server's logs over its window,
+# scrubbed, and the report lists them on that case's row (the rc.28 run kept no Authentik log).
+QS_MQSTUB=1 QS_MQFAIL="mcp-prm-https mcp-isolation-roundtrip" run_q mcpfail on --phase mcp
+check "mcpfail: NOT QUALIFIED" test "$rc/$(verdict)" = "1/NOT QUALIFIED"
+for id in mcp-prm-https mcp-isolation-roundtrip; do
+  check "mcpfail: $id lists the three logs" test "$(jq -r --arg id "$id" '.phases[].cases[] | select(.id == $id) | [.evidence[] | "\(.container):\(.status)"] | join(",")' "$QREPORT")" = "authentik-server:saved,authentik-worker:saved,hola-server:saved"
+  for c in authentik-server authentik-worker hola-server; do
+    p=$(jq -r --arg id "$id" --arg c "$c" '.phases[].cases[] | select(.id == $id) | .evidence[] | select(.container == $c) | .path' "$QREPORT")
+    check "mcpfail: $id/$c kept under the log directory" test "$p" = "mcp/evidence/$id/$c.log" -a -s "$QS_DIR/logs/$p"
+    # The stubbed phase renders no .env of its own: the key is the one the VM's .env holds.
+    check "mcpfail: $id/$c holds no admin key" bash -c "! grep -qF originalkey123456 '$QS_DIR/logs/$p'"
+    check "mcpfail: $id/$c redacted by name" grep -qF '<redacted:HOLA_API_KEY>' "$QS_DIR/logs/$p"
+  done
+done
+check "mcpfail: only the failed cases keep logs" test "$(jq -r '[.phases[].cases[] | select(has("evidence")) | .id] | join(" ")' "$QREPORT")" = "mcp-prm-https mcp-isolation-roundtrip"
+check "mcpfail: the logs are asked for a bounded window" test "$(grep -cE '^\{ docker logs --timestamps --since [0-9]+ --until [0-9]+ (authentik-server|authentik-worker|hola-server) 2>&1' "$QS_DIR/ssh-calls")" = 6
+check "mcpfail: and cut to a bounded length" bash -c "grep -F 'docker logs --timestamps' '$QS_DIR/ssh-calls' | grep -vq 'tail -n [0-9]' && exit 1 || exit 0"
+QS_MQSTUB=1 QS_MQFAIL=mcp-bounds QS_EV_NOAUTHENTIK=1 run_q mcpfailnoak on --phase mcp
+check "mcpfailnoak: a container Docker cannot read is listed as such" test "$(jq -r '.phases[].cases[] | select(.id == "mcp-bounds") | [.evidence[] | "\(.container):\(.status)"] | join(",")' "$QREPORT")" = "authentik-server:docker-logs-failed,authentik-worker:docker-logs-failed,hola-server:saved"
 # the report's trustedTls of an mcp-only run: true only when the CA is configured AND verifies
 MQ_FROZEN=$(jq -r .candidate.tag "$HERE/../specs/002-mcp-aggregation/qualification/freeze.json")
 QS_MQREAL_FREEZE=1 run_q mcptls on --phase mcp --candidate "$MQ_FROZEN"
