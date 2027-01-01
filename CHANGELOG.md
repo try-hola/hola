@@ -7,6 +7,10 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.11.0-rc.28 (`cli-v0.11.0-rc.28`), 2027-01-01
+
 ### Changed
 
 - **The Docker CLI, the Compose plugin and the platform images are pinned** (#891): the server
@@ -36,8 +40,19 @@ the [releases page](https://github.com/try-hola/hola/releases).
   `enable_icc`, `enable_ip_masquerade` and `mtu` driver options. Every key used by the current
   catalog apps is still accepted (#902).
 
+- The README shows the Hola logo (#907), and the API explorer's OpenAPI contact points to the
+  project's issue tracker; example hosts in docs and test helpers use the `192.0.2.0/24`
+  documentation range (#910).
+- Two tests that raced under CI load now wait for what they assert: the credential read of the
+  experimental Tailscale ingress setting (#881), and the gateway restart in SC-007 of MCP
+  aggregation, which is not shipped yet (#883).
+
 ### Fixed
 
+- **An isolation notice is no longer left on a running app** (#886): when an app still on the
+  shared network is queued for the restart that moves it to its own network, the notice is
+  recorded before the restart is queued, so a restart that finishes quickly clears it instead
+  of the notice being written back after it.
 - **HTTP metrics keep a bounded number of series** (#888): `http_requests` and
   `http_request_duration` are labelled by the matched route pattern, with one `unmatched` bucket
   for every other path, and by a known HTTP method or `OTHER`. The metric names are unchanged.
