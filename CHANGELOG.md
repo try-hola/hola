@@ -73,7 +73,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   ("Flow does not apply to current user."), so every bind answered "invalid credentials" (result
   code 49). The provider now binds through `default-authentication-flow`. On start-up, Hola moves
   an existing provider that still has the implicit-consent flow onto it, and leaves a bind flow an
-  operator chose alone (this PR).
+  operator chose alone (#918).
 
 ## 0.11.0-rc.28 (`cli-v0.11.0-rc.28`), 2027-01-01
 
