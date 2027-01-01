@@ -819,7 +819,9 @@ export class RealDockerService implements DockerService, HealthCheckable {
       // interpolating those into a shell string would let a manifest with a
       // `"`/`;`/`$(`/backtick in a service name run arbitrary commands as the
       // server. Nothing here is shell-quoted because nothing here reaches a shell.
-      const args = ['compose', '-f', composeFile, '-p', projectName, 'up', '-d'];
+      // `--no-build`: app services run published images only. Compose never
+      // builds one for an app, even if a `build` section got past validation.
+      const args = ['compose', '-f', composeFile, '-p', projectName, 'up', '-d', '--no-build'];
       // `--force-recreate` only for the one `up` that moves a project onto renamed
       // networks (#622): Compose recreates the RUNNING containers on a network
       // rename but restarts exited one-shots in place, on the old network.
