@@ -666,9 +666,15 @@ async function containerFile(container: string, path: string): Promise<Buffer> {
 async function expectIcon(s: Pick<Seed, 'iconPath' | 'oidc'>, mountRoot: '/media' | '/data/media'): Promise<void> {
   expect((await containerFile('authentik-server', `${mountRoot}/${s.iconPath}`)).equals(ICON)).toBe(true);
   const app = await akOk('GET', `/api/v3/core/applications/${s.oidc.slug}/`);
+  // 2025.10 answers a path with a doubled slash (`/media//public/…`: its FileStorage
+  // appends `/<schema>/` to a base URL that already ends in `/`); 2025.12 and later answer
+  // `meta_icon_url`, a signed `/files/media/public/…?token=` URL.
   const url = app.meta_icon_url ?? app.meta_icon;
   expect(typeof url).toBe('string');
-  const res = await fetch(new URL(url, BASE_URL), {
+  const target = new URL(url, BASE_URL);
+  target.pathname = target.pathname.replace(/\/{2,}/g, '/');
+  expect(target.pathname.endsWith(`/media/${s.iconPath}`)).toBe(true);
+  const res = await fetch(target, {
     headers: { Authorization: `Bearer ${BOOTSTRAP_TOKEN}` },
     keepalive: false,
   });
@@ -867,13 +873,23 @@ describe.skipIf(!ready)(`Authentik upgrade walk ${FIRST.version} → ${TARGET.ve
       ldap: { env: { host: 'H', port: 'P', bindDn: 'BIND_DN', bindPassword: 'BIND_PW', baseDn: 'BASE_DN' } },
     });
 
-    // A file in media: an application icon, the upload 2025.10 stores under /media.
+    // A file in media: an application icon. Both ends of the walk keep a file in the
+    // media volume at `<tenant schema>/<stored name>`: 2025.10's FileStorage puts it
+    // under `/media/public/` (`authentik/root/storages.py`, location = MEDIA_ROOT joined
+    // with the schema), and 2025.12 and later under `/data/media/public/`
+    // (`authentik/admin/files/backends/file.py`, `{base_dir}/{usage}/{schema}`). The
+    // stored name (`application-icons/<file>`) is what the database keeps across the walk.
     const form = new FormData();
     form.append('file', new Blob([ICON], { type: 'image/png' }), 'hola-upgrade-probe.png');
     await akOk('POST', `/api/v3/core/applications/${oidc.ref.applicationSlug}/set_icon/`, { form });
+    const storedName = await sql(
+      `SELECT meta_icon FROM authentik_core_application WHERE slug = '${oidc.ref.applicationSlug as string}'`,
+    );
+    expect(storedName).toMatch(/^application-icons\/hola-upgrade-probe[^/]*\.png$/);
+    const iconPath = `public/${storedName}`;
+    // 2025.10 serves it at the media URL of that same path.
     const icon = String((await akOk('GET', `/api/v3/core/applications/${oidc.ref.applicationSlug}/`)).meta_icon);
-    const iconPath = /(application-icons\/[^?#]+)/.exec(icon)?.[1];
-    expect({ icon, iconPath: Boolean(iconPath) }).toEqual({ icon, iconPath: true });
+    expect(new URL(icon, BASE_URL).pathname.replace(/\/{2,}/g, '/')).toBe(`/media/${iconPath}`);
 
     // The outpost on the seeded release, started the way install.sh starts it.
     writeEnv({ AUTHENTIK_LDAP_OUTPOST_TOKEN: outpost.token, COMPOSE_PROFILES: 'authentik,authentik-ldap' });
