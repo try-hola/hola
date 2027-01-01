@@ -29,7 +29,7 @@ services:
   # 404 every host until manually restarted. This oneshot creates the dir read-write
   # and exits; it reuses the traefik image so it adds no extra pull.
   traefik-init:
-    image: traefik:v3.5.6@sha256:16acb89c6db341182970d6fdafece31303b0a380a8ed7aa51682e225229bf1d2
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
     container_name: traefik-init
     entrypoint: ["/bin/sh", "-c", "mkdir -p /data/runtime/traefik"]
     restart: "no"
@@ -48,7 +48,7 @@ services:
   # mounts ONLY the five MCP volumes: never hola-data, never the Docker socket.
   # A hermetic test keeps this text equal to renderBootstrapConfig() (slice 03).
   mcp-init:
-    image: traefik:v3.5.6@sha256:16acb89c6db341182970d6fdafece31303b0a380a8ed7aa51682e225229bf1d2
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
     container_name: hola-mcp-init
     profiles: [mcp]
     user: "0:0"
@@ -110,7 +110,7 @@ services:
     # already cached on the host, and the upload lane's TCP serversTransport
     # `proxyProtocol` (routing.ts) needs Traefik v3.5.2 or newer — an older one
     # rejects the whole dynamic.yml. Keep traefik-init on the same tag (one pull).
-    image: traefik:v3.5.6@sha256:16acb89c6db341182970d6fdafece31303b0a380a8ed7aa51682e225229bf1d2
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
     container_name: traefik
     restart: unless-stopped
     depends_on:
@@ -381,7 +381,7 @@ services:
   # dashboard, no Docker provider, no published port. The routing file is
   # written inline so the bundle ships nothing beside this compose file.
   contracts:
-    image: traefik:v3.5.6@sha256:16acb89c6db341182970d6fdafece31303b0a380a8ed7aa51682e225229bf1d2
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
     container_name: hola-contracts
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
