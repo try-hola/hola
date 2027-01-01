@@ -301,7 +301,7 @@ import {
   injectContractEnvironment,
   CONTAINER_LOGS_PROXY_SERVICE,
 } from './compose-mounts';
-import { uncontainedBindMounts, describeUncontained } from './compose-resolved-guard';
+import { uncontainedBindMounts, describeUncontained, resolvedBuildServices } from './compose-resolved-guard';
 import {
   BACKUP_CONTRACT_REF,
   RESTORE_CONTRACT_REF,
@@ -6119,6 +6119,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       throw new ServiceError(
         `Could not resolve the Compose configuration for ${deployment.id}: ${resolved.output}. ` +
           `Refusing to start containers whose bind mounts cannot be checked.`,
+      );
+    }
+
+    // App services run published images only: refuse a resolved `build`, so
+    // Compose never builds an image for an app, whatever added the section.
+    const building = resolvedBuildServices(resolved.config);
+    if (building.length > 0) {
+      throw new ServiceError(
+        `Deployment ${deployment.id} resolves to services with a 'build' section (${building.join(', ')}). ` +
+          `App services must use a published image; refusing to create containers.`,
       );
     }
 
@@ -13043,6 +13053,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const attempt = this.isolationAttempts.get(deployment.id) ?? 1;
     this.isolationAttempts.set(deployment.id, attempt);
     const wasError = deployment.status === 'error';
+    const why = wasError
+      ? `This app is in error and containers of ${moves.join(', ')} are still running on the shared hola network`
+      : `Containers of ${moves.join(', ')} are still on the shared hola network`;
+    const queuedMessage = `${why}; a restart that moves it to its own network is queued (attempt ${attempt} of ${ISOLATION_MIGRATION_ATTEMPTS}).`;
+    // Record the notice BEFORE queueing: the restart can finish, and clear it,
+    // before `queueAction` returns. Recording it afterwards would leave a
+    // running, re-materialized app reporting a restart that already happened.
+    await this.noteIsolationNotInForce(deployment.id, moves, queuedMessage);
     try {
       await this.queueAction(deployment, 'restart', 'isolation-migration');
     } catch (error) {
@@ -13066,15 +13084,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       ...(wasError ? { status: 'error' } : {}),
       attempt,
     });
-    const why = wasError
-      ? `This app is in error and containers of ${moves.join(', ')} are still running on the shared hola network`
-      : `Containers of ${moves.join(', ')} are still on the shared hola network`;
-    await this.noteIsolationNotInForce(
-      deployment.id,
-      moves,
-      `${why}; a restart that moves it to its own network is queued (attempt ${attempt} of ${ISOLATION_MIGRATION_ATTEMPTS}).`,
-      { log: wasError ? 'warn' : undefined },
-    );
+    // Only log here: the notice was recorded before queueing, and the restart
+    // may already have cleared it.
+    if (wasError) {
+      this.logger.warn('Network isolation is not in force for an app', {
+        deploymentId: deployment.id,
+        services: moves,
+        message: queuedMessage,
+      });
+      await this.loggingService.logDeployment(deployment.id, 'warn', queuedMessage).catch(() => undefined);
+    }
   }
 
   /**
