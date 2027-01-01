@@ -14,6 +14,10 @@ the [releases page](https://github.com/try-hola/hola/releases).
   for every other path, and by a known HTTP method or `OTHER`. The metric names are unchanged.
   The process-memory sampler no longer keeps the process alive and is stopped on shutdown
   (this PR).
+- **The server caps request bodies** (#889): 16 MiB server-wide, and 1 MiB for every route
+  except draft file uploads and a restore provider's index, which keep the 16 MiB cap. A larger
+  body is refused with 413 before it is read. The sign-in route checks its failed-login throttle
+  before reading the request body (this PR).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 

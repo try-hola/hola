@@ -126,6 +126,7 @@ import { recordPeerAddress } from './services/auth/client-address';
 import { knownSecretValues, redactKnownSecrets } from './services/core/secret-redaction';
 import { ADMIN_KEY_PROVIDER } from './services/auth/installer-identity';
 import { createOriginGuardMiddleware } from './middleware/origin-guard';
+import { MAX_REQUEST_BODY_BYTES, refuseOversizedBody } from './middleware/body-limit';
 import { resolveOidcConfig, setProvisionedOidc } from './config/oidc';
 import { ldapOutpostTokenPath, persistLdapOutpostToken } from './services/auth/ldap-outpost-config';
 import { authConfig } from './config/auth';
@@ -658,6 +659,20 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // Nothing to log into; report success so the SPA proceeds.
       return json({ ok: true, principal: getPrincipal(req) } as AuthLoginResponse);
     }
+    const { auth, sessions, loginLimiter, clientAddresses } = getServices();
+    // Failed-login throttle (spec 012): a guessing client is told when to come back.
+    // The client is the TCP peer, or the hop Traefik appended when the peer is a
+    // platform proxy — never a client-written X-Forwarded-For entry (hola#666).
+    // Consulted BEFORE the body is read (#889): a throttled client's body is
+    // never parsed.
+    const client = await clientAddresses.of(req);
+    const wait = loginLimiter.retryAfter(client);
+    if (wait > 0) {
+      return json(
+        { error: { code: 'RATE_LIMITED', message: `Too many failed sign-in attempts; try again in ${wait}s` } },
+        { status: 429, headers: { 'retry-after': String(wait) } },
+      );
+    }
     let body: { key?: string };
     try {
       body = (await req.json()) as { key?: string };
@@ -667,18 +682,6 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const key = body.key?.trim();
     if (!key) {
       return json({ error: { code: 'BAD_REQUEST', message: 'key is required' } }, { status: 400 });
-    }
-    const { auth, sessions, loginLimiter, clientAddresses } = getServices();
-    // Failed-login throttle (spec 012): a guessing client is told when to come back.
-    // The client is the TCP peer, or the hop Traefik appended when the peer is a
-    // platform proxy — never a client-written X-Forwarded-For entry (hola#666).
-    const client = await clientAddresses.of(req);
-    const wait = loginLimiter.retryAfter(client);
-    if (wait > 0) {
-      return json(
-        { error: { code: 'RATE_LIMITED', message: `Too many failed sign-in attempts; try again in ${wait}s` } },
-        { status: 429, headers: { 'retry-after': String(wait) } },
-      );
     }
     const result = await auth.authenticate(key, { path: pathname, method: req.method });
     // Only the ADMIN KEY opens a browser session (spec 012). Any other credential
@@ -2903,6 +2906,9 @@ export async function handleRequest(req: Request): Promise<Response> {
   const url = new URL(req.url);
 
   const response = await requestMiddleware(req, async () => {
+    // Refuse a declared body over the route's limit before anything reads it (#889).
+    const oversized = refuseOversizedBody(req, url.pathname);
+    if (oversized) return oversized;
     return originGuardMiddleware(req, async () => {
       return authMiddleware(req, async () => {
         return route(url, req);
@@ -3108,6 +3114,8 @@ if (shouldAutoStart) {
       return handleRequest(req);
     },
     development: true,
+    // The server-wide body cap (#889); per-route limits are in middleware/body-limit.ts.
+    maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
     // Bun's default idleTimeout is 10s — it closes any connection that sends no
     // bytes for that long. Our SSE log streams keep themselves alive with a
     // heartbeat every 15s (createSSEStream), so with the default Bun would close
