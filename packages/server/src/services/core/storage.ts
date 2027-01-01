@@ -1,11 +1,11 @@
 /**
  * Storage Service - Phase 1
- * 
+ *
  * Provides safe file system operations with atomic writes and directory management.
  * Handles the ~/.hola directory structure and provides safe file operations.
  */
 
-import { promises as fs } from 'fs';
+import { promises as fs, constants as fsConstants } from 'fs';
 import { join, dirname, isAbsolute, resolve, relative, sep } from 'path';
 import { tmpdir } from 'os';
 import { randomUUID } from 'crypto';
@@ -36,10 +36,20 @@ export interface StorageService extends HealthCheckable {
   ensureDir(path: string, mode?: number): Promise<void>;
   listDir(path: string): Promise<string[]>;
   deleteDir(path: string, recursive?: boolean): Promise<void>;
-  
+
   // File operations
   // `mode` (e.g. 0o600) restricts permissions for files holding secrets.
   writeFile(path: string, content: string | Buffer, mode?: number): Promise<void>;
+  /**
+   * Write `relPath` under the absolute directory `root` without following a
+   * symbolic link anywhere below `root`. For files the server writes into a
+   * directory an app's containers can also write (an app data root): each
+   * directory component is `lstat`'d and created when missing, and the write
+   * is REFUSED when one is a symbolic link or not a directory. The file lands
+   * by an atomic rename, which replaces (never follows) a link at the final
+   * name. `root` itself may be a link. `relPath` must be relative with no `..`.
+   */
+  writeFileInside(root: string, relPath: string, content: string | Buffer, mode?: number): Promise<void>;
   /** Append to a file (creating it + parent dirs if needed). Use for append-only
    *  files like logs, where rewriting the whole file would be O(size) and racy. */
   appendFile(path: string, content: string | Buffer): Promise<void>;
@@ -48,7 +58,7 @@ export interface StorageService extends HealthCheckable {
   deleteFile(path: string): Promise<void>;
   fileExists(path: string): Promise<boolean>;
   getMetadata(path: string): Promise<FileMetadata>;
-  
+
   // Utility operations
   resolveHolaPath(...segments: string[]): string;
   resolveTempPath(filename?: string): string;
@@ -109,7 +119,7 @@ export class RealStorageService implements StorageService {
       // Test write operations
       const testPath = this.resolveTempPath('health-check.txt');
       const testContent = `health-check-${Date.now()}`;
-      
+
       await this.writeFile(testPath, testContent);
       const readBack = await this.readFileAsString(testPath);
       await this.deleteFile(testPath);
@@ -125,7 +135,7 @@ export class RealStorageService implements StorageService {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       this.logger.error('Storage health check failed', error as Error);
-      
+
       return {
         healthy: false,
         lastCheck: new Date(),
@@ -213,6 +223,78 @@ export class RealStorageService implements StorageService {
     } catch (error) {
       this.logger.error('Failed to write file', error as Error, { path });
       throw new Error(`Failed to write file ${path}: ${error}`, { cause: error });
+    }
+  }
+
+  async writeFileInside(root: string, relPath: string, content: string | Buffer, mode?: number): Promise<void> {
+    const segments = relPath.split('/').filter((s) => s !== '' && s !== '.');
+    const name = segments.pop();
+    if (!isAbsolute(root) || isAbsolute(relPath) || !name || [...segments, name].includes('..')) {
+      throw new Error(`Refusing to write '${relPath}' under '${root}': the path must be relative and stay inside it`);
+    }
+
+    await fs.mkdir(root, { recursive: true });
+    const realRoot = await fs.realpath(root);
+    let dir = resolve(root);
+    let realDir = realRoot;
+    for (const segment of segments) {
+      dir = join(dir, segment);
+      realDir = join(realDir, segment);
+      await this.assertRealDirectory(dir, relPath, root, true);
+    }
+
+    const target = join(dir, name);
+    const tempPath = join(dir, `.${name}.tmp.${randomUUID()}`);
+    // O_EXCL + O_NOFOLLOW: a fresh file, never a link planted at the temp name.
+    const handle = await fs.open(
+      tempPath,
+      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
+      mode ?? 0o666,
+    );
+    try {
+      try {
+        await handle.writeFile(content);
+        if (mode !== undefined) await handle.chmod(mode);
+      } finally {
+        await handle.close();
+      }
+      // The directory chain may have been swapped while the file was written:
+      // land the file only if it still resolves to where it was checked.
+      for (let i = 0, d = resolve(root); i < segments.length; i++) {
+        d = join(d, segments[i]);
+        await this.assertRealDirectory(d, relPath, root, false);
+      }
+      if ((await fs.realpath(dir)) !== realDir) {
+        throw new Error(`Refusing to write '${relPath}' under '${root}': '${dir}' moved while it was written`);
+      }
+      await fs.rename(tempPath, target);
+    } catch (error) {
+      await fs.unlink(tempPath).catch(() => undefined);
+      this.logger.error('Failed to write file', error as Error, { path: target });
+      throw new Error(`Failed to write file ${target}: ${error}`, { cause: error });
+    }
+    this.logger.debug('File written', { path: target, size: content.length });
+  }
+
+  /** `lstat` one directory component for `writeFileInside`; create it when missing and `create` is set. */
+  private async assertRealDirectory(dir: string, relPath: string, root: string, create: boolean): Promise<void> {
+    let info;
+    try {
+      info = await fs.lstat(dir);
+    } catch (error) {
+      if (!create || (error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+      try {
+        await fs.mkdir(dir);
+      } catch (mkdirError) {
+        if ((mkdirError as NodeJS.ErrnoException)?.code !== 'EEXIST') throw mkdirError;
+      }
+      info = await fs.lstat(dir);
+    }
+    if (info.isSymbolicLink()) {
+      throw new Error(`Refusing to write '${relPath}' under '${root}': '${dir}' is a symbolic link`);
+    }
+    if (!info.isDirectory()) {
+      throw new Error(`Refusing to write '${relPath}' under '${root}': '${dir}' is not a directory`);
     }
   }
 
@@ -394,6 +476,11 @@ export class MockStorageService implements StorageService {
     this.logger.debug('Mock file written', { path, size: buffer.length, mode });
   }
 
+  async writeFileInside(root: string, relPath: string, content: string | Buffer, mode?: number): Promise<void> {
+    if (relPath.split('/').includes('..')) throw new Error(`Refusing to write '${relPath}' under '${root}'`);
+    await this.writeFile(`${root.replace(/\/+$/, '')}/${relPath.replace(/^\/+/, '')}`, content, mode);
+  }
+
   async appendFile(path: string, content: string | Buffer): Promise<void> {
     const buffer = Buffer.isBuffer(content) ? content : Buffer.from(content);
     const existing = this.files.get(path);
@@ -427,7 +514,7 @@ export class MockStorageService implements StorageService {
     if (!content) {
       throw new Error(`File not found: ${path}`);
     }
-    
+
     const now = new Date();
     return {
       path,

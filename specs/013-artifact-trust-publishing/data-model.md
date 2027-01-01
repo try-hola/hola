@@ -31,7 +31,7 @@
 | `trustDescription` | string | `describeTrust`; no secret material |
 | `policy` | `'none' \| 'optional' \| 'required'` | the EFFECTIVE policy this bundle was judged under (per source since 2026-12-20) |
 | `policySource?` | `'default' \| 'operator'` | `default` when `HOLA_SIGNATURE_POLICY` is unset, `operator` when set; absent on records written before 2026-12-20 |
-| `fromCache` | boolean | true when reused from `.signature-verdict.json` |
+| `fromCache` | boolean | true when reused from the server-owned verification store |
 | `checkedAt` | ISO string | when evaluated (or when cached `verifiedAt`, if `fromCache`) |
 
 Carried, in order, on: `BundleInfo.signature`; `GetCatalogAppVersionDetailResponse.bundleSignature`; `Draft.bundleSignature`; the finalized manifest `bundleSignature`; `Release.signature`. All are optional, and absent means "not recorded" (pre-013 records).

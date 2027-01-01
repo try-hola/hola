@@ -108,7 +108,7 @@ Per app: `{ app, refs: [{ ref, version, digest }], findings: { fixableCritical: 
 
 ### VerdictMarker
 
-`<bundle cache dir>/.supply-chain-verdict.json`: `{ digest, trust, sbom: 'verified', scan: 'verified', images, summaryPath }`. Accepted only when `digest` and `trust` fingerprint match and both are `verified`; otherwise deleted and re-evaluated (mirrors `.signature-verdict.json`, `bundles.ts:670-700`).
+`<bundle cache>/@verification/supply-chain/<digest hex>/<trust hex>.json` (server-owned, outside every bundle directory): `{ digest, trust, sbom: 'verified', scan: 'verified', images, summaryPath }`. Accepted only when `digest` and `trust` fingerprint match and both are `verified`; otherwise deleted and re-evaluated (mirrors the signature verdict record).
 
 ### GrandfatherEntry (`packages/shared/src/supply-chain-grandfathered.ts`)
 

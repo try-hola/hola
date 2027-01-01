@@ -1,6 +1,6 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import { mkdirSync, existsSync, rmSync, statSync, mkdtempSync, writeFileSync, readFileSync } from 'fs';
+import { mkdirSync, existsSync, rmSync, statSync, mkdtempSync, writeFileSync, readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import {
@@ -58,6 +58,11 @@ import {
   type SbomDocument,
 } from './bundle-supply-chain';
 import { VerifiedDocumentStore } from './supply-chain-store';
+import {
+  BundleVerificationStore,
+  RESERVED_BUNDLE_FILE_NAMES,
+  VERIFICATION_DIR_NAME,
+} from './bundle-verification-store';
 
 const execAsync = promisify(exec);
 
@@ -203,7 +208,7 @@ export function resolveSignatureSettings(
   };
 }
 
-/** A verified attestation set, persisted beside the bundle (spec 023). */
+/** A verified attestation set, persisted in the server-owned verification store (spec 023). */
 type SupplyChainMarker = {
   digest: string;
   trust: string;
@@ -214,7 +219,7 @@ type SupplyChainMarker = {
   summaryPath: string;
 };
 
-/** Provenance of a signature decision, persisted beside the bundle. */
+/** Provenance of a signature decision, persisted in the server-owned verification store. */
 type VerdictMarker = {
   status: 'verified';
   /** The digest the verdict is about — a different digest is a different artifact. */
@@ -232,14 +237,18 @@ export class RealBundleService implements BundleService, HealthCheckable {
   private signature: SignatureSettings;
   /** Verified SBOMs and scan summaries (spec 023); read by the API. */
   readonly documents: VerifiedDocumentStore;
+  /** Pulled digests and verified verdicts, written only by this service. */
+  readonly verification: BundleVerificationStore;
 
   constructor(
     baseCache = join(getHolaDataDir(), 'cache', 'bundles'),
     run: CommandRunner = execAsync,
     signature: SignatureSettings = resolveSignatureSettings(),
     documentDir = join(getHolaDataDir(), 'supply-chain'),
+    verificationDir = join(baseCache, VERIFICATION_DIR_NAME),
   ) {
     this.documents = new VerifiedDocumentStore(documentDir);
+    this.verification = new BundleVerificationStore(verificationDir);
     this.baseCache = baseCache;
     this.cacheManager = new BundleCacheManager(baseCache);
     this.run = run;
@@ -305,20 +314,26 @@ export class RealBundleService implements BundleService, HealthCheckable {
       // registry's current digest still matches what we last pulled before
       // trusting the cache; a resolve failure (offline registry, blip) falls
       // back to trusting the existing cache rather than failing the install.
+      //
+      // The digest the directory holds is the one this server recorded when it
+      // pulled it by that digest. A directory with no such record (pulled by an
+      // earlier version, or by tag because no digest could be resolved) is
+      // re-pulled when the registry answers, because nothing proves what it holds.
       const filesPresent = existsSync(join(dest, 'compose.yaml')) && existsSync(join(dest, 'manifest.json'));
       let remoteDigest: string | undefined;
       if (filesPresent) {
         remoteDigest = await this.resolveDigest(opts.ociRef, opts.credentials);
-        const cachedDigest = this.readDigestMarker(dest);
-        if (!remoteDigest || !cachedDigest || remoteDigest === cachedDigest) {
+        const cachedDigest = this.verification.readPulledDigest(cacheKey, opts.version);
+        if (!remoteDigest || remoteDigest === cachedDigest) {
           this.logger.debug('Bundle already cached', { appId: opts.appId, version: opts.version });
+          this.removeLegacyMarkers(dest);
           // F05: the signature gate runs on the cache hit too. It used to sit
           // only on the fresh-pull path below, so tightening the policy on a host
           // with a warm cache enforced nothing — every already-cached bundle
           // returned here first. (The cache path was never "trusts file
           // presence": it re-resolves the remote digest and re-pulls when stale.
           // The gap was specifically that policy was never evaluated.)
-          const served = cachedDigest ?? remoteDigest;
+          const served = cachedDigest;
           const signature = await this.enforceSignaturePolicy({
             dest,
             ociRef: opts.ociRef,
@@ -351,7 +366,18 @@ export class RealBundleService implements BundleService, HealthCheckable {
       } catch {
         /* ignore existing */
       }
+      this.verification.clearPulledDigest(cacheKey, opts.version);
       mkdirSync(dest, { recursive: true });
+
+      // Resolve the tag once, then pull exactly that digest: verification and
+      // every later step are about the bytes on disk, and a tag can move between
+      // a pull and a resolve. A stale-cache re-pull reuses the digest resolved
+      // above. When no digest can be resolved the pull falls back to the ref as
+      // given; such a pull has no digest, so it can never be reported verified
+      // (and `required` refuses it).
+      const pulledDigest =
+        remoteDigest ?? (await this.resolveDigest(opts.ociRef, opts.credentials)) ?? digestInRef(opts.ociRef);
+      const pullRef = pulledDigest ? pinRefToDigest(opts.ociRef, pulledDigest) : opts.ociRef;
 
       // Run cache cleanup before pulling new content
       await this.cleanup();
@@ -367,9 +393,10 @@ export class RealBundleService implements BundleService, HealthCheckable {
       }
 
       // oras pull to a temp dir then move is ideal; for simplicity, pull into dest
-      const pullCmd = `oras pull ${flags.join(' ')} ${shellEscape(opts.ociRef)} -o ${shellEscape(dest)}`;
+      const pullCmd = `oras pull ${flags.join(' ')} ${shellEscape(pullRef)} -o ${shellEscape(dest)}`;
       this.logger.info('Pulling OCI bundle via ORAS', {
         ref: opts.ociRef,
+        digest: pulledDigest,
         dest,
         authenticated: Boolean(opts.credentials),
       });
@@ -395,19 +422,6 @@ export class RealBundleService implements BundleService, HealthCheckable {
         }
       }
 
-      // Stamp the digest we just pulled so a FUTURE call can tell a same-tag
-      // republish apart from an untouched cache. Reuse the digest resolved
-      // above when this was a stale-cache re-pull; resolve fresh otherwise
-      // (first-ever pull for this version). Best-effort: a resolve/write
-      // failure here just means the next call re-verifies via a full pull
-      // comparison rather than trusting a marker — never fails the install.
-      //
-      // Resolved BEFORE the signature gate (it used to come after): the digest
-      // is what verification is pinned to, since a tag is mutable and therefore
-      // not a verifiable identity.
-      const pulledDigest = remoteDigest ?? (await this.resolveDigest(opts.ociRef, opts.credentials));
-      if (pulledDigest) this.writeDigestMarker(dest, pulledDigest);
-
       const signature = await this.enforceSignaturePolicy({
         dest,
         ociRef: opts.ociRef,
@@ -425,6 +439,14 @@ export class RealBundleService implements BundleService, HealthCheckable {
         source: opts.source,
         version: opts.version,
       });
+
+      // After the gates, so an unsigned artifact is reported as unsigned first.
+      this.rejectReservedNames(dest, opts.ociRef);
+
+      // Record the digest just pulled so a FUTURE call can tell a same-tag
+      // republish apart from an untouched cache. Best-effort: a failed write
+      // only means the next call re-pulls — it never fails the install.
+      if (pulledDigest) this.recordPulledDigest(cacheKey, opts.version, pulledDigest);
 
       return { localPath: dest, digest: pulledDigest, ...this.safeStat(dest), signature, supplyChain };
     } finally {
@@ -461,24 +483,48 @@ export class RealBundleService implements BundleService, HealthCheckable {
     }
   }
 
-  private digestMarkerPath(dest: string): string {
-    return join(dest, '.oras-digest');
-  }
-
-  private readDigestMarker(dest: string): string | undefined {
+  private recordPulledDigest(cacheKey: string, version: string, digest: string): void {
     try {
-      const digest = readFileSync(this.digestMarkerPath(dest), 'utf8').trim();
-      return digest || undefined;
-    } catch {
-      return undefined;
+      this.verification.writePulledDigest(cacheKey, version, digest);
+    } catch (error) {
+      this.logger.warn('Could not record the pulled bundle digest; the next install re-pulls', {
+        cacheKey,
+        version,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
-  private writeDigestMarker(dest: string, digest: string): void {
+  /**
+   * Refuse an artifact that carries a name earlier versions used for their own
+   * verification records. Nothing reads those names any more, but an artifact
+   * has no reason to ship them, and refusing keeps the cache unambiguous.
+   */
+  private rejectReservedNames(dest: string, ociRef: string): void {
+    let names: string[];
     try {
-      writeFileSync(this.digestMarkerPath(dest), digest, { mode: 0o644 });
+      names = readdirSync(dest);
     } catch {
-      /* best effort */
+      return;
+    }
+    const reserved = names.filter((n) => RESERVED_BUNDLE_FILE_NAMES.includes(n));
+    if (reserved.length === 0) return;
+    rmSync(dest, { recursive: true, force: true });
+    throw new BundleError(
+      'INVALID_BUNDLE_LAYOUT',
+      `INVALID_BUNDLE_LAYOUT: ${ociRef}: the bundle contains reserved file name(s) ${reserved.join(', ')}`,
+      { status: 422, details: { errors: reserved.map((n) => `Reserved file name: ${n}`) } },
+    );
+  }
+
+  /** Records an earlier version left in a cached bundle directory; never read, so removed. */
+  private removeLegacyMarkers(dest: string): void {
+    for (const name of RESERVED_BUNDLE_FILE_NAMES) {
+      try {
+        rmSync(join(dest, name), { force: true });
+      } catch {
+        /* best effort */
+      }
     }
   }
 
@@ -634,7 +680,7 @@ export class RealBundleService implements BundleService, HealthCheckable {
     // trust material. Only `verified` is ever persisted, so a stale negative
     // can never be reused as a decision — every non-verified outcome is
     // re-evaluated on every pull.
-    let verdict = this.readVerdictMarker(args.dest, args.digest, resolved);
+    let verdict = this.readVerdictMarker(args.digest, resolved);
     let fromCache = Boolean(verdict);
     if (!verdict) {
       verdict = await this.verifySignature({
@@ -644,8 +690,8 @@ export class RealBundleService implements BundleService, HealthCheckable {
         source: args.source,
         version: args.version,
       });
-      if (verdict.status === 'verified') this.writeVerdictMarker(args.dest, verdict);
-      else this.clearVerdictMarker(args.dest);
+      if (verdict.status === 'verified') this.writeVerdictMarker(verdict);
+      else this.clearVerdictMarker(args.digest, resolved);
       fromCache = false;
     }
     const configured = isTrustConfigured(trust);
@@ -815,7 +861,7 @@ export class RealBundleService implements BundleService, HealthCheckable {
       };
     }
 
-    const cached = this.readSupplyChainMarker(args.dest, args.digest, fingerprint);
+    const cached = this.readSupplyChainMarker(args.digest, fingerprint);
     let record: BundleSupplyChainRecord;
     let documents: SbomDocument[] = [];
     if (cached) {
@@ -870,7 +916,7 @@ export class RealBundleService implements BundleService, HealthCheckable {
       );
     }
 
-    if (!cached) this.persistSupplyChain(args.dest, record, documents);
+    if (!cached) this.persistSupplyChain(record, documents);
     if (verified) {
       this.logger.info('Bundle supply-chain attestations verified', {
         ref: args.ociRef,
@@ -949,20 +995,16 @@ export class RealBundleService implements BundleService, HealthCheckable {
     });
   }
 
-  private supplyChainMarkerPath(dest: string): string {
-    return join(dest, '.supply-chain-verdict.json');
-  }
-
   /**
    * Store the verified documents and, when BOTH verdicts are verified, the
    * marker that lets a later pull of the same digest under the same trust root
    * reuse them. Anything else is re-evaluated on every pull.
    */
-  private persistSupplyChain(dest: string, record: BundleSupplyChainRecord, documents: SbomDocument[]): void {
-    rmSync(this.supplyChainMarkerPath(dest), { force: true });
+  private persistSupplyChain(record: BundleSupplyChainRecord, documents: SbomDocument[]): void {
     if (!record.digest || !record.trustFingerprint) return;
     const scope = { digest: record.digest, trustFingerprint: record.trustFingerprint };
     try {
+      this.verification.clearSupplyChain(record.digest, record.trustFingerprint);
       for (const image of record.images) {
         if (!image.sbomAvailable) continue;
         for (const platform of image.coverage.sbom) {
@@ -980,7 +1022,7 @@ export class RealBundleService implements BundleService, HealthCheckable {
         images: record.images,
         summaryPath,
       };
-      writeFileSync(this.supplyChainMarkerPath(dest), JSON.stringify(marker), { mode: 0o644 });
+      this.verification.writeSupplyChain(record.digest, record.trustFingerprint, marker);
     } catch (error) {
       // The install is judged on the verdict; a failed write only loses the download and the reuse.
       this.logger.warn('Could not store verified supply-chain documents', {
@@ -992,14 +1034,13 @@ export class RealBundleService implements BundleService, HealthCheckable {
 
   /** A persisted verification of THIS digest under THIS trust root, with its documents still present. */
   private readSupplyChainMarker(
-    dest: string,
     digest: string | undefined,
     fingerprint: string | undefined,
   ): { images: SupplyChainImage[]; summary: ScanSummaryView } | undefined {
     if (!digest || !fingerprint) return undefined;
     try {
-      const m = JSON.parse(readFileSync(this.supplyChainMarkerPath(dest), 'utf8')) as SupplyChainMarker;
-      if (m.digest !== digest || m.trust !== fingerprint || m.sbom !== 'verified' || m.scan !== 'verified') {
+      const m = this.verification.readSupplyChain(digest, fingerprint) as SupplyChainMarker | undefined;
+      if (!m || m.digest !== digest || m.trust !== fingerprint || m.sbom !== 'verified' || m.scan !== 'verified') {
         return undefined;
       }
       const scope = { digest, trustFingerprint: fingerprint };
@@ -1024,10 +1065,6 @@ export class RealBundleService implements BundleService, HealthCheckable {
     });
   }
 
-  private verdictMarkerPath(dest: string): string {
-    return join(dest, '.signature-verdict.json');
-  }
-
   /**
    * Read persisted provenance, accepting it only if it is still about the same
    * artifact and the same trust material. Anything else (different digest,
@@ -1035,17 +1072,14 @@ export class RealBundleService implements BundleService, HealthCheckable {
    * forces re-evaluation — which is what makes a trust change invalidate a
    * previous decision.
    */
-  private readVerdictMarker(
-    dest: string,
-    digest: string | undefined,
-    resolved: ResolvedBundleTrust,
-  ): SignatureVerdict | undefined {
+  private readVerdictMarker(digest: string | undefined, resolved: ResolvedBundleTrust): SignatureVerdict | undefined {
     if (!digest || !isTrustConfigured(resolved.trust)) return undefined;
     try {
-      const parsed = JSON.parse(readFileSync(this.verdictMarkerPath(dest), 'utf8')) as VerdictMarker;
+      const fingerprint = trustFingerprint(resolved.trust);
+      const parsed = this.verification.readSignature(digest, fingerprint) as VerdictMarker | undefined;
       if (parsed?.status !== 'verified') return undefined;
       if (parsed.digest !== digest) return undefined;
-      if (parsed.trust !== trustFingerprint(resolved.trust)) return undefined;
+      if (parsed.trust !== fingerprint) return undefined;
       return {
         status: 'verified',
         digest: parsed.digest,
@@ -1058,7 +1092,7 @@ export class RealBundleService implements BundleService, HealthCheckable {
     }
   }
 
-  private writeVerdictMarker(dest: string, verdict: SignatureVerdict): void {
+  private writeVerdictMarker(verdict: SignatureVerdict): void {
     if (verdict.status !== 'verified' || !verdict.digest || !verdict.trust) return;
     const marker: VerdictMarker = {
       status: 'verified',
@@ -1067,15 +1101,16 @@ export class RealBundleService implements BundleService, HealthCheckable {
       verifiedAt: new Date().toISOString(),
     };
     try {
-      writeFileSync(this.verdictMarkerPath(dest), JSON.stringify(marker), { mode: 0o644 });
+      this.verification.writeSignature(verdict.digest, verdict.trust, marker);
     } catch {
       /* best effort */
     }
   }
 
-  private clearVerdictMarker(dest: string): void {
+  private clearVerdictMarker(digest: string | undefined, resolved: ResolvedBundleTrust): void {
+    if (!digest || !isTrustConfigured(resolved.trust)) return;
     try {
-      rmSync(this.verdictMarkerPath(dest), { force: true });
+      this.verification.clearSignature(digest, trustFingerprint(resolved.trust));
     } catch {
       /* best effort */
     }
@@ -1159,6 +1194,14 @@ export class MockBundleService implements BundleService {
 }
 
 // Utilities
+
+/** The manifest digest a ref is already pinned to (`repo@sha256:…`), if any. */
+function digestInRef(ociRef: string): string | undefined {
+  const at = ociRef.lastIndexOf('@');
+  const digest = at >= 0 ? ociRef.slice(at + 1).trim() : '';
+  return /^sha256:[0-9a-f]{64}$/.test(digest) ? digest : undefined;
+}
+
 function sanitize(s: string): string {
   return s.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
