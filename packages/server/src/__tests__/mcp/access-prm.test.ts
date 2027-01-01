@@ -21,7 +21,13 @@ describe('access service: protected-resource metadata for the gateway', () => {
 
   test('an http issuer yields no metadata (the renderer refuses non-https URLs)', async () => {
     const h = await started();
-    h.prov.ensureMcpResource = async () => ({ issuer: 'http://auth.example.test/application/o/hola-mcp/', applicationSlug: 'hola-mcp', clientId: 'c', clientSecret: 'synthetic-introspection-secret' });
+    h.prov.ensureMcpResource = async () => ({
+      issuer: 'http://auth.example.test/application/o/hola-mcp/',
+      applicationSlug: 'hola-mcp',
+      clientId: 'c',
+      introspectionClientId: 'ci',
+      introspectionClientSecret: 'synthetic-introspection-secret',
+    });
     await h.svc.ensureOAuth();
     expect(h.svc.protectedResourceMetadata()).toBeUndefined();
   });

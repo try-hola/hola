@@ -44,7 +44,17 @@ the [releases page](https://github.com/try-hola/hola/releases).
   to Authentik as its Base URL, which 2026.11 requires, and gives the server and worker
   `shm_size: 512mb`. Hola now creates its OAuth2 providers with the authorization-code and
   refresh-token grant types, which Authentik 2026.5 and later check on every sign-in, and adds
-  them to an existing Hola provider that lacks them. Dependabot proposes the Authentik server
+  them to an existing Hola provider that lacks them. With MCP OAuth enabled, Hola also creates
+  a confidential Authentik provider `hola-mcp-introspection`, with no application, that the MCP
+  provider federates with: from 2025.12 Authentik answers token introspection from the public
+  MCP client with "inactive" for every token, which would refuse every MCP access token.
+  The auth adapter's `config.json` names it as `introspectionClientId`. Hola also reads every
+  page of Authentik's lists where it scans them (the default page size fell from 100 to 20), so
+  the OpenID scope mappings are attached to the providers it creates again, and an existing
+  app's provider, outpost or group binding is still found on an install with more than 20 of
+  them (the OAuth2 provider lookup also used a name filter that list does not have). It also no
+  longer reports the `redirect_uri_type` Authentik 2026 adds to redirect URIs as MCP provider drift.
+  Dependabot proposes the Authentik server
   and LDAP outpost together. Changing `HOLA_AUTHENTIK_DOMAIN` later also needs the Base URL
   changed in the Authentik admin interface. See
   [OPERATIONS.md](docs/OPERATIONS.md#upgrading-authentik-release-line-stepping) (#916).

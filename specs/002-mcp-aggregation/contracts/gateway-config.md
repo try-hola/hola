@@ -372,7 +372,7 @@ adapter also gets `config.json` and a separate writable usage volume, and the gi
 | `runtime/mcp/adapter/` | root:`hola-mcp-auth` `2750` | adapter, read-only | — |
 | `runtime/mcp/adapter/store.json` (formerly `tokens.json`) | root:`hola-mcp-auth` `0440` | (via directory) | projection of the access store: token verifiers, subject references, profile ids, the barrier ([adapter-store.md](./adapter-store.md)) |
 | `runtime/mcp/adapter/config.json` | root:`hola-mcp-auth` `0440` | (via directory) | issuer, audience, URLs, client id, cache bounds; no secret ([adapter-store.md](./adapter-store.md)) |
-| `runtime/mcp/adapter/introspection.secret` | root:`hola-mcp-auth` `0440` | (via directory) | the public MCP provider's client secret used for introspection (Decision 11) |
+| `runtime/mcp/adapter/introspection.secret` | root:`hola-mcp-auth` `0440` | (via directory) | the secret of the client the adapter introspects as (Decision 11): the confidential `hola-mcp-introspection` provider from Authentik 2025.12, the public MCP provider's own before |
 | `runtime/mcp/usage/` (named volume `hola-mcp-usage`) | 65533 `0700` | adapter at `/var/lib/hola-mcp-auth/`, read-write; Hola server read-only | `usage.json` (token id → last-used minute; no secret) |
 | `runtime/mcp/sockets/` (named volume `hola-mcp-sockets`) | 65532 `0700` | gateway at `/run/agentgateway/`; Hola server | `admin.sock`, `stats.sock`, `ready.sock` (created `srwxr-xr-x 65532`) |
 

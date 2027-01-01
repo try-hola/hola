@@ -473,13 +473,42 @@ describe.skipIf(!dockerOk || !isRoot)('MCP OAuth (real Authentik, real adapter)'
       issuer_mode: 'per_provider',
       access_token_validity: 'minutes=5',
     });
-    expect(p.redirect_uris).toEqual(MCP_OAUTH_REDIRECT_URIS.map((url) => ({ matching_mode: 'strict', url })));
+    // Authentik 2026.x adds `redirect_uri_type` to each entry: compare the URL and matching mode,
+    // and require every entry to be a sign-in (authorization) redirect.
+    expect(p.redirect_uris.map((r: any) => ({ matching_mode: r.matching_mode, url: r.url }))).toEqual(
+      MCP_OAUTH_REDIRECT_URIS.map((url) => ({ matching_mode: 'strict', url })),
+    );
+    expect(p.redirect_uris.every((r: any) => (r.redirect_uri_type ?? 'authorization') === 'authorization')).toBe(true);
     const bindings = (await ak('GET', `/api/v3/policies/bindings/?target=${app.pk}`)).body.results;
     expect(bindings).toHaveLength(2);
+    // The adapter introspects as a confidential provider with no application that the MCP provider
+    // federates with (Authentik 2025.12+ answers a public client's introspection with active: false).
+    const introspector = (await ak('GET', '/api/v3/providers/oauth2/?name=hola-mcp-introspection')).body.results.find(
+      (x: any) => x.name === 'hola-mcp-introspection',
+    );
+    expect(introspector).toMatchObject({ client_type: 'confidential', assigned_application_slug: null });
+    expect(p.jwt_federation_providers).toEqual([introspector.pk]);
     const cfg = JSON.parse((await files.read(paths.adapterConfig))!);
-    expect(cfg.oauth).toMatchObject({ issuer, audience: RESOURCE, scope: 'hola:mcp', clientId });
+    expect(cfg.oauth).toMatchObject({
+      issuer,
+      audience: RESOURCE,
+      scope: 'hola:mcp',
+      clientId,
+      introspectionClientId: introspector.client_id,
+    });
     expect(cfg.oauth.jwksUrl).toBe(`http://${akIp}:9000/application/o/hola-mcp/jwks/`);
-    expect(await files.read(paths.adapterIntrospectionSecret)).toBe(`${p.client_secret}\n`);
+    expect(await files.read(paths.adapterIntrospectionSecret)).toBe(`${introspector.client_secret}\n`);
+    // The standard scope mappings are attached (they sort past the first page of Authentik's list).
+    const managed = (
+      await Promise.all(
+        (p.property_mappings as string[]).map(
+          async (pk) => (await ak('GET', `/api/v3/propertymappings/all/${pk}/`)).body.managed,
+        ),
+      )
+    ).filter(Boolean);
+    expect(managed).toEqual(
+      expect.arrayContaining(['openid', 'email', 'profile'].map((s) => `goauthentik.io/providers/oauth2/scope-${s}`)),
+    );
   });
 
   test('without a group membership Authentik issues no code (the group policy); with PKCE plain it also refuses (S256 policy)', async () => {
@@ -636,6 +665,10 @@ describe.skipIf(!dockerOk || !isRoot)('MCP OAuth (real Authentik, real adapter)'
     });
     expect(second).toEqual(first);
     expect(first.clientId).toBe(clientId);
+    // The corrected provider is stable: a further run writes nothing to it.
+    const settled = (await ak('GET', `/api/v3/providers/oauth2/${app.provider}/`)).body;
+    await provisioner.ensureMcpResource({ resource: RESOURCE, redirectUris: [...MCP_OAUTH_REDIRECT_URIS] });
+    expect((await ak('GET', `/api/v3/providers/oauth2/${app.provider}/`)).body).toEqual(settled);
   }, 180_000);
 
   test("FR-057 revocation: removing the user's MCP access makes the SAME unexpired access token fail within 10 s (introspection), and the group and tokens are gone in Authentik", async () => {

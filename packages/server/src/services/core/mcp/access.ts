@@ -184,7 +184,7 @@ export class RealMcpAccessService implements McpAccessControl {
   private projectionPending = false;
   /** Persisted Authentik cleanups (hola#747); drained by `ensureOAuth` and the timer. */
   private readonly cleanups: McpOAuthCleanupQueue;
-  private oauth?: { issuer: string; clientId: string };
+  private oauth?: { issuer: string; clientId: string; introspectionClientId?: string };
 
   constructor(private readonly deps: McpAccessDeps) {
     this.store = new McpAccessStore(deps.files, deps.paths.access);
@@ -868,10 +868,14 @@ export class RealMcpAccessService implements McpAccessControl {
     await this.deps.files.ensureGroupDir(this.deps.paths.adapterDir, MCP_ADAPTER_GROUP_GID);
     await this.deps.files.writeGroupFile(
       this.deps.paths.adapterIntrospectionSecret,
-      `${result.clientSecret}\n`,
+      `${result.introspectionClientSecret}\n`,
       MCP_ADAPTER_GROUP_GID,
     );
-    this.oauth = { issuer: result.issuer, clientId: result.clientId };
+    this.oauth = {
+      issuer: result.issuer,
+      clientId: result.clientId,
+      introspectionClientId: result.introspectionClientId,
+    };
     const base = `http://${address.ip}:${AUTHENTIK_PORT}/application/o`;
     await this.writeAdapterConfig({
       jwksUrl: `${base}/${result.applicationSlug}/jwks/`,
@@ -905,7 +909,11 @@ export class RealMcpAccessService implements McpAccessControl {
       const text = await this.deps.files.read(this.deps.paths.adapterConfig);
       const oauth = text === undefined ? undefined : parseAdapterConfig(text).oauth;
       if (!oauth) return;
-      this.oauth = { issuer: oauth.issuer, clientId: oauth.clientId };
+      this.oauth = {
+        issuer: oauth.issuer,
+        clientId: oauth.clientId,
+        ...(oauth.introspectionClientId ? { introspectionClientId: oauth.introspectionClientId } : {}),
+      };
       this.urls = { jwksUrl: oauth.jwksUrl, introspectionUrl: oauth.introspectionUrl };
     } catch {
       /* an unreadable config is simply rewritten without OAuth */
@@ -927,6 +935,7 @@ export class RealMcpAccessService implements McpAccessControl {
           jwksUrl: this.urls.jwksUrl,
           introspectionUrl: this.urls.introspectionUrl,
           clientId: this.oauth.clientId,
+          ...(this.oauth.introspectionClientId ? { introspectionClientId: this.oauth.introspectionClientId } : {}),
           introspectionCacheMs: 2000,
           introspectionTimeoutMs: 3000,
         };

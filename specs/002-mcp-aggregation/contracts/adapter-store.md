@@ -24,7 +24,7 @@ the adapter never mounts `hola-data`.
 |---|---|---|---|---|---|
 | `runtime/mcp/adapter/store.json` | `/etc/hola-mcp-auth/store.json` | Hola (foundation writer) | adapter | `0440 root:64991` | `McpAdapterStoreV1` |
 | `runtime/mcp/adapter/config.json` | `/etc/hola-mcp-auth/config.json` | Hola (slice 04) | adapter | `0440 root:64991` | `McpAdapterConfigV1` (no secret) |
-| `runtime/mcp/adapter/introspection.secret` | `/etc/hola-mcp-auth/introspection.secret` | Hola (slice 04) | adapter | `0440 root:64991` | the MCP provider's client secret, one line, no trailing data |
+| `runtime/mcp/adapter/introspection.secret` | `/etc/hola-mcp-auth/introspection.secret` | Hola (slice 04) | adapter | `0440 root:64991` | the introspection client's secret (the `hola-mcp-introspection` provider from Authentik 2025.12, the MCP provider's own before), one line, no trailing data |
 | `runtime/mcp/usage/usage.json` | `/var/lib/hola-mcp-auth/usage.json` | adapter | Hola (slice 04) | `0600 65533:65533` (dir `0700`) | `McpAdapterUsageV1` (token ids and minutes only) |
 
 *(Renamed 2026-12-17: the earlier proposal's `tokens.json` is `store.json`, because the file now
@@ -93,7 +93,9 @@ export interface McpAdapterConfigV1 {
     /** Built from Authentik's IP on `hola`, read by Hola (FR-059 applied to the adapter too). */
     jwksUrl: string;
     introspectionUrl: string;
-    clientId: string;
+    clientId: string;            // the public MCP client id
+    /** The client introspection authenticates as; absent → `clientId`. Authentik 2025.12+ answers a public client's introspection with `active: false`, so Hola names the confidential `hola-mcp-introspection` provider the MCP provider federates with. */
+    introspectionClientId?: string;
     introspectionCacheMs: number; // 0–2000
     introspectionTimeoutMs: number; // 500–3000
   };
