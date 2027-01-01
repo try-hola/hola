@@ -77,7 +77,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   (default 60000), and one that runs past it is not repeated. See
   [OPERATIONS.md](docs/OPERATIONS.md#when-authentik-is-slow-or-restarting). `bin/vm-qualify
   --phase mcp` now keeps the `authentik-server`, `authentik-worker` and `hola-server` logs
-  around a failed case, redacted, and lists them in the report (this PR).
+  around a failed case, redacted, and lists them in the report (#919).
 
 ## 0.11.0-rc.28 (`cli-v0.11.0-rc.28`), 2027-01-01
 
