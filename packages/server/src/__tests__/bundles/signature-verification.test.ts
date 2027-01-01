@@ -35,6 +35,7 @@ import {
   pinRefToDigest,
   trustFingerprint,
 } from '../../services/core/bundle-signature';
+import { BundleVerificationStore, VERIFICATION_DIR_NAME } from '../../services/core/bundle-verification-store';
 import { parseSignaturePolicy, resolveSignatureTrust } from '../../config/catalog';
 import { BundleError } from '../../middleware/error-mapping';
 
@@ -58,15 +59,23 @@ function settings(policy: SignatureSettings['policy'], trust: SignatureSettings[
   return { policy, trust, configError: evaluateSignatureConfig(policy, trust) };
 }
 
-/** Seeds a cache dir as if a prior `ensurePulled` already pulled this version. */
+/** The server-owned verification records for a bundle cache rooted at `base`. */
+function store(base: string) {
+  return new BundleVerificationStore(join(base, VERIFICATION_DIR_NAME));
+}
+
+/** Seeds a cache dir as if a prior `ensurePulled` already pulled this version by `digest`. */
 function seedCachedBundle(base: string, appId: string, version: string, digest: string) {
   const dest = join(base, appId, version);
   mkdirSync(dest, { recursive: true });
   writeFileSync(join(dest, 'compose.yaml'), 'services: {}');
   writeFileSync(join(dest, 'manifest.json'), '{}');
-  writeFileSync(join(dest, '.oras-digest'), digest);
+  store(base).writePulledDigest(appId, version, digest);
   return dest;
 }
+
+const signatureRecord = (base: string, digest = DIGEST_A) =>
+  store(base).signaturePath(digest, trustFingerprint(KEY_TRUST))!;
 
 /**
  * A runner that logs every command. `cosign` behaviour is selectable, which is
@@ -258,6 +267,7 @@ describe('F05 · what each policy value does', () => {
     expect(log.some((c) => c.includes('cosign verify'))).toBe(true);
     // Unverified => no provenance is persisted, so nothing can later be
     // mistaken for a verified decision.
+    expect(existsSync(signatureRecord(base))).toBe(false);
     expect(existsSync(join(base, 'app', '1.0', '.signature-verdict.json'))).toBe(false);
   });
 
@@ -284,7 +294,9 @@ describe('F05 · persisted provenance and what invalidates it', () => {
     const svc = new RealBundleService(base, stubRunner(log, { cosign: 'present-ok' }), settings('required', KEY_TRUST));
 
     await svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF });
-    const marker = JSON.parse(readFileSync(join(base, 'app', '1.0', '.signature-verdict.json'), 'utf8'));
+    const marker = JSON.parse(readFileSync(signatureRecord(base), 'utf8'));
+    // Server-owned: never written into the directory the artifact was extracted into.
+    expect(existsSync(join(base, 'app', '1.0', '.signature-verdict.json'))).toBe(false);
     expect(marker.status).toBe('verified');
     expect(marker.digest).toBe(DIGEST_A);
     expect(marker.trust).toBe(trustFingerprint(KEY_TRUST));
@@ -303,7 +315,7 @@ describe('F05 · persisted provenance and what invalidates it', () => {
       stubRunner(log, { cosign: 'present-ok' }),
       settings('required', KEY_TRUST),
     ).ensurePulled({ appId: 'app', version: '1.0', ociRef: REF });
-    expect(existsSync(join(base, 'app', '1.0', '.signature-verdict.json'))).toBe(true);
+    expect(existsSync(signatureRecord(base))).toBe(true);
 
     // The operator rotates to a different trust root. The bundle is still
     // cached and its digest unchanged, so ONLY the trust fingerprint can
@@ -325,11 +337,13 @@ describe('F05 · persisted provenance and what invalidates it', () => {
 
   test('a changed bundle digest invalidates the persisted decision', async () => {
     const base = await makeCache();
-    const dest = seedCachedBundle(base, 'app', '1.0', DIGEST_A);
-    writeFileSync(
-      join(dest, '.signature-verdict.json'),
-      JSON.stringify({ status: 'verified', digest: DIGEST_A, trust: trustFingerprint(KEY_TRUST), verifiedAt: 'x' }),
-    );
+    seedCachedBundle(base, 'app', '1.0', DIGEST_A);
+    store(base).writeSignature(DIGEST_A, trustFingerprint(KEY_TRUST), {
+      status: 'verified',
+      digest: DIGEST_A,
+      trust: trustFingerprint(KEY_TRUST),
+      verifiedAt: 'x',
+    });
 
     // The publisher re-pushed the same tag: the registry now resolves DIGEST_B,
     // so the cached provenance is about a different artifact.
@@ -350,9 +364,11 @@ describe('F05 · persisted provenance and what invalidates it', () => {
     // The marker is server-written, but the bundle cache is on disk; a marker
     // whose trust fingerprint does not match the live trust root is worthless.
     const base = await makeCache();
-    const dest = seedCachedBundle(base, 'app', '1.0', DIGEST_A);
+    seedCachedBundle(base, 'app', '1.0', DIGEST_A);
+    const path = signatureRecord(base);
+    mkdirSync(join(path, '..'), { recursive: true });
     writeFileSync(
-      join(dest, '.signature-verdict.json'),
+      path,
       JSON.stringify({ status: 'verified', digest: DIGEST_A, trust: 'sha256:deadbeef', verifiedAt: 'x' }),
     );
     const svc = new RealBundleService(

@@ -298,8 +298,9 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   tightening the policy on a host with a warm cache enforced nothing (the cache
   path was never "trusts file presence": it re-resolves the remote digest and
   re-pulls when stale; the gap was that policy was never *evaluated*). Provenance
-  follows the `.oras-digest` precedent — `.signature-verdict.json` beside the
-  bundle, **only ever a `verified` verdict**, reused only while both the bundle's
+  lives in the server-owned `BundleVerificationStore` (`cache/bundles/@verification/`,
+  never inside a bundle directory; a fresh pull resolves once and pulls
+  `<repo>@sha256:…`), **only ever a `verified` verdict**, reused only while both the bundle's
   digest and the trust material's fingerprint (the key's **content**, so an
   in-place rotation invalidates it) are unchanged; a negative is re-evaluated
   every pull and can never go stale into a false refusal. Policy meaning:

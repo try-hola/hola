@@ -3431,7 +3431,14 @@ export type ComposeIssueCode =
   | 'HOSTNAME_NOT_ALLOWED'
   | 'DOMAINNAME_NOT_ALLOWED'
   // Top-level `include`: services from a file the validator never sees.
-  | 'INCLUDE_NOT_ALLOWED';
+  | 'INCLUDE_NOT_ALLOWED'
+  // Key allowlists (#887): service keys, lifecycle-hook keys, network definitions.
+  | 'UNKNOWN_SERVICE_KEY'
+  | 'INVALID_HOOK'
+  | 'HOOK_KEY_NOT_ALLOWED'
+  | 'UNKNOWN_NETWORK_KEY'
+  | 'NETWORK_DRIVER_NOT_ALLOWED'
+  | 'NETWORK_DRIVER_OPT_NOT_ALLOWED';
 
 /**
  * Stable, machine-readable codes emitted by typed app-parameter validation
