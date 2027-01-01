@@ -30,7 +30,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   and the LDAP outpost still work, and that the file is under `/data/media`. It also restores the
   pre-upgrade backup with the commands in
   [DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md#rolling-back-a-failed-authentik-upgrade), and
-  resumes a walk whose step was killed mid-migration (this PR).
+  resumes a walk whose step was killed mid-migration (#917).
 
 ### Changed
 
