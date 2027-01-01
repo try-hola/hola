@@ -1069,6 +1069,24 @@ def ssh(cmd):
         if BUG == "compose-version-unreadable":
             fail("docker: 'compose' is not a docker command.")
         out("5.8.1" if cmd.startswith("docker exec hola-server") else "5.7.1")
+    elif cmd == "cat /opt/hola/.env":
+        # The VM's .env: a secret the VM's installer generated, which only this file names.
+        out("HOLA_DOMAIN=apps.test\nAUTHENTIK_SECRET_KEY=selftest-vm-generated-secret-key\nHOLA_AUTHENTIK_API_TOKEN=")
+    elif m := re.fullmatch(r"\{ docker logs --timestamps --since (\d+) --until (\d+) ([a-z-]+) 2>&1 \|\| "
+                           r"echo \"\[vm-qualify\] docker logs \3 exited \$\?\"; \} \| tail -n (\d+)", cmd):
+        # A container's log over the window asked for, with the secrets a real one can carry.
+        since, until, ctr, _ = m.groups()
+        os.makedirs(vm_dir(), exist_ok=True)
+        with open(os.path.join(vm_dir(), "log-windows"), "a") as f:
+            f.write(f"{ctr} {since} {until}\n")
+        if BUG == "evidence-no-worker" and ctr == "authentik-worker":
+            out(f"Error response from daemon: No such container: {ctr}\n[vm-qualify] docker logs {ctr} exited 1")
+        elif BUG == "evidence-ssh-fails":
+            fail("ssh: connect to host: Connection timed out", 255)
+        else:
+            out(f"2026-12-29T00:00:00.000000000Z {ctr} window {since}-{until}\n"
+                f"2026-12-29T00:00:01.000000000Z {ctr} Authorization: Bearer {os.environ.get('QS_API_KEY', '')}\n"
+                f"2026-12-29T00:00:02.000000000Z {ctr} secret_key=selftest-vm-generated-secret-key")
     elif "grep -m1 '^COMPOSE_PROFILES='" in cmd:
         out("authentik")
     elif "AUTHENTIK_BOOTSTRAP_PASSWORD" in cmd:

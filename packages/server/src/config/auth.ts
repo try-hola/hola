@@ -53,6 +53,14 @@ export interface AuthConfig {
    */
   fetchTimeoutMs: number;
   /**
+   * Network timeout for ONE attempt of a permission write: the POST that assigns
+   * permissions to one of Hola's roles (`HOLA_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS`).
+   * Authentik applies such a write one permission at a time, so it takes longer than
+   * an ordinary call, and a write that runs past its bound is not repeated. Defaults
+   * to {@link DEFAULT_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS} when absent.
+   */
+  permissionWriteTimeoutMs?: number;
+  /**
    * How long lifecycle work that needs SSO waits for Authentik to answer before it
    * runs (`HOLA_AUTHENTIK_READY_TIMEOUT_MS`, #774). Past it, a re-apply restart of a
    * running app stays queued and keeps retrying; any other action fails, saying why.
@@ -79,6 +87,9 @@ export interface AuthConfig {
   adminName?: string;
 }
 
+/** Default bound on one attempt of a permission write: a bulk write, not an ordinary call. */
+export const DEFAULT_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS = 60_000;
+
 /** Default bound on the wait for Authentik to answer (#774): a restarting Authentik migrates first. */
 export const DEFAULT_AUTHENTIK_READY_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -104,6 +115,10 @@ export const defaultAuthConfig: AuthConfig = {
     (process.env.HOLA_AUTHENTIK_RECONCILE_PINNED ?? '').trim().toLowerCase(),
   ),
   fetchTimeoutMs: Number(process.env.HOLA_AUTHENTIK_FETCH_TIMEOUT_MS) || 5000,
+  // 0 would abort every write at once, so it means the default, as for fetchTimeoutMs.
+  permissionWriteTimeoutMs:
+    envMs(process.env.HOLA_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS, DEFAULT_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS) ||
+    DEFAULT_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS,
   readyTimeoutMs: envMs(process.env.HOLA_AUTHENTIK_READY_TIMEOUT_MS, DEFAULT_AUTHENTIK_READY_TIMEOUT_MS),
   ldapHost: process.env.HOLA_AUTHENTIK_LDAP_HOST || 'authentik-ldap',
   ldapPort: process.env.HOLA_AUTHENTIK_LDAP_PORT || '3389',

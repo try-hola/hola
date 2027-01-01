@@ -1351,6 +1351,54 @@ mq_pilot_scope() {
   Q_DETAIL=$(jq -nc --argjson n "$tools" --argjson s "${MQ_PS_SNAP:-null}" '{omnigraphTools: $n} + (if $s == null then {} else {snapshot: $s} end)')
   [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
 }
+# --- evidence kept when a case fails -----------------------------------------------------------
+# The rc.28 run failed on an Authentik call and kept no Authentik log. When a case FAILs, the logs
+# of the containers such a failure lives in are saved at once, cut to the case's window: a
+# recreated container keeps no earlier log, and later cases recreate them (the round trip, the
+# restore). They are .log files under the phase's directory, scrubbed here with the report's
+# redaction (qr_scrub, with the VM's own .env secrets added to what it redacts) and again when
+# the run finishes, and listed on the case's row as `evidence`, paths relative to the log directory.
+MQ_EVIDENCE_CONTAINERS=(authentik-server authentik-worker hola-server)
+: "${MCP_EVIDENCE_LEAD_SECS:=120}"     # how long before the case started the window opens
+: "${MCP_EVIDENCE_MAX_LINES:=20000}"   # the last lines of each container's window, at most
+MQ_VM_SECRETS_READ=0
+# The VM's .env holds secrets its installer generated, which nothing else tells qr_scrub.
+mq_register_vm_secrets() {
+  [[ "$MQ_VM_SECRETS_READ" == 0 ]] || return 0
+  local line name
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    [[ "$line" == *=* && "$line" != \#* ]] || continue
+    name=${line%%=*}
+    if _qr_is_secret_name "$name" && [[ -n "${line#*=}" ]]; then qr_add_secret "$name" "${line#*=}"; fi
+  done < <(at_ssh 'cat /opt/hola/.env' 2>/dev/null || true)
+  MQ_VM_SECRETS_READ=1
+}
+# mq_save_evidence <case-id> <case-start-epoch> — save and list the containers' logs for the case.
+mq_save_evidence() {
+  local id=$1 since=$(( $2 - MCP_EVIDENCE_LEAD_SECS )) upto dir c f status lines entries='[]'
+  upto=$(( $(date +%s) + 1 ))
+  dir="$MQ_DIR/evidence/$id"; mkdir -p "$dir"
+  mq_register_vm_secrets
+  for c in "${MQ_EVIDENCE_CONTAINERS[@]}"; do
+    f="$dir/$c.log"; status=saved
+    if at_ssh "{ docker logs --timestamps --since $since --until $upto $c 2>&1 || echo \"[vm-qualify] docker logs $c exited \$?\"; } | tail -n $MCP_EVIDENCE_MAX_LINES" > "$f"; then
+      if grep -q "^\[vm-qualify\] docker logs $c exited" "$f"; then status=docker-logs-failed; fi
+    else
+      status=ssh-failed
+    fi
+    qr_scrub "$f"
+    lines=$(wc -l < "$f" | tr -d ' ')
+    entries=$(jq -c --arg c "$c" --arg p "${f#"$LOG_DIR"/}" --argjson s "$since" --argjson u "$upto" --arg st "$status" --argjson n "$lines" \
+      '. + [{container: $c, path: $p, since: ($s | todate), until: ($u | todate), lines: $n, status: $st}]' <<<"$entries")
+  done
+  qr_case_evidence "$id" "$entries"
+}
+# True when the case's last recorded row is a FAIL (not a SKIP, not a case never recorded).
+mq_case_failed() {
+  jq -e --arg id "$1" '[.cases[] | select(.id == $id)] | last | .result == "FAIL"' "$(_qr_phase_file)" >/dev/null 2>&1
+}
+
 mq_teardown() {
   local bad="" d
   for d in "$MQ_A" "$MQ_B" "$MQ_A2"; do
@@ -1374,7 +1422,8 @@ run_mcp_phase() {
     done
     rm -rf "$MQ_SEC"; q_phase_failed_check; q_teardown_phase; return 0
   fi
-  local id fn fatal
+  local id fn fatal t0
+  MQ_VM_SECRETS_READ=0
   for id in "${MCP_CASES[@]}"; do
     case "$id" in
       mcp-stack-up) fn=mq_stack_up_case ;;
@@ -1382,7 +1431,10 @@ run_mcp_phase() {
     esac
     # Everything after these depends on them.
     case "$id" in mcp-freeze-check|mcp-stack-up|mcp-switch-on|mcp-install-fixtures) fatal=1 ;; *) fatal=0 ;; esac
-    q_case MCP_CASES "$id" "$([[ $id == mcp-teardown ]] && echo 0 || echo 1)" "$fatal" "$fn" || true
+    t0=$(date +%s)
+    if ! q_case MCP_CASES "$id" "$([[ $id == mcp-teardown ]] && echo 0 || echo 1)" "$fatal" "$fn" && mq_case_failed "$id"; then
+      mq_save_evidence "$id" "$t0" || warn "could not keep the container logs of $id"
+    fi
   done
   rm -rf "$MQ_SEC"
   q_phase_failed_check
