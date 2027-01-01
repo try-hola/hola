@@ -189,13 +189,19 @@ describe('Authentik call retries (#775)', () => {
     expect(isIdempotentAuthentikCall('PATCH', '/api/v3/providers/proxy/7/')).toBe(true);
     expect(isIdempotentAuthentikCall('GET', '/api/v3/core/groups/?name=x')).toBe(true);
     expect(isIdempotentAuthentikCall('DELETE', '/api/v3/core/applications/x/')).toBe(true);
-    expect(isIdempotentAuthentikCall('POST', '/api/v3/rbac/permissions/assigned_by_users/12/assign/')).toBe(true);
+    expect(
+      isIdempotentAuthentikCall(
+        'POST',
+        '/api/v3/rbac/permissions/assigned_by_roles/5b0b3c1e-8d2a-4c61-9f3e-2a7d1c0e9b44/assign/',
+      ),
+    ).toBe(true);
     expect(isIdempotentAuthentikCall('POST', '/api/v3/core/groups/abc/add_user/')).toBe(true);
     expect(isIdempotentAuthentikCall('POST', '/api/v3/core/users/9/set_password/')).toBe(true);
     for (const create of [
       '/api/v3/providers/proxy/',
       '/api/v3/core/applications/',
       '/api/v3/core/groups/',
+      '/api/v3/rbac/roles/',
       '/api/v3/policies/bindings/',
       '/api/v3/core/tokens/',
       '/api/v3/core/users/9/recovery/',

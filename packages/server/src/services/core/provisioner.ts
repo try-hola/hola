@@ -203,6 +203,9 @@ export interface ProvisionerService extends HealthCheckable {
    * Stable identifiers make this safe to re-run: an existing provider/outpost is
    * reused and its current token returned, so an upgrade re-syncs a token that was
    * rotated or lost without disturbing a working directory.
+   *
+   * It also ensures the group (`hola-ldap-bind`, carrying a role that holds
+   * directory search) that every app's LDAP bind account joins.
    */
   ensureLdapOutpost(): Promise<{ token: string; baseDn: string }>;
   /**
@@ -276,9 +279,27 @@ const LDAP_OUTPOST_NAME = 'hola-ldap';
 const LDAP_APP_SLUG = 'hola-ldap';
 const LDAP_APP_NAME = 'Hola LDAP Directory';
 
+// The provisioner account holds PROVISIONER_PERMISSIONS through a role: role
+// `hola-provisioner` holds the set, group `hola-provisioner` carries the role, and
+// the account is a member of the group. Authentik 2025.12 removed direct user
+// grants (`assigned_by_users`); a role reached through a group works on 2025.10
+// and on every later release, so the same calls serve both.
+const PROVISIONER_ROLE = 'hola-provisioner';
+const PROVISIONER_GROUP = 'hola-provisioner';
+
+// LDAP bind accounts search the directory the same way: group `hola-ldap-bind`
+// carries role `hola-ldap-search`, which holds the one permission they need.
+const LDAP_BIND_GROUP = 'hola-ldap-bind';
+const LDAP_SEARCH_ROLE = 'hola-ldap-search';
+const LDAP_SEARCH_PERMISSIONS = ['authentik_providers_ldap.search_full_directory'];
+/** Where provisionLdap creates bind accounts (usernames `hola-<app>-<suffix>-ldap`). */
+const LDAP_BIND_ACCOUNT_PATH = 'goauthentik.io/outposts/ldap';
+
 // Global (model-level) permissions the provisioner needs — just enough to manage
-// providers/applications/users/outposts and read flows/scope mappings. NOT superuser.
-const PROVISIONER_PERMISSIONS = [
+// providers/applications/users/outposts and read flows/scope mappings. NOT superuser,
+// and no right to grant permissions: the role and its grants are made with the
+// admin bootstrap token, and the account only adds LDAP bind accounts to a group.
+export const PROVISIONER_PERMISSIONS: readonly string[] = [
   'authentik_providers_oauth2.add_oauth2provider',
   'authentik_providers_oauth2.view_oauth2provider',
   'authentik_providers_oauth2.change_oauth2provider',
@@ -298,7 +319,6 @@ const PROVISIONER_PERMISSIONS = [
   'authentik_core.change_user',
   'authentik_core.delete_user',
   'authentik_core.reset_user_password',
-  'authentik_core.assign_user_permissions',
   // Manage the platform admin group (create + seed superusers into it).
   'authentik_core.add_group',
   'authentik_core.view_group',
@@ -335,7 +355,8 @@ const PROVISIONER_PERMISSIONS = [
   'authentik_policies.add_policybinding',
   'authentik_policies.delete_policybinding',
   // MCP OAuth resource (spec 002 slice 04): the S256 and group expression policies.
-  // Add/remove a user to/from the MCP access group (POST groups/<pk>/add_user|remove_user).
+  // Add/remove a user to/from the MCP access group (POST groups/<pk>/add_user|remove_user),
+  // and add each new LDAP bind account to the hola-ldap-bind group.
   'authentik_core.add_user_to_group',
   'authentik_core.remove_user_from_group',
   'authentik_policies_expression.add_expressionpolicy',
@@ -344,6 +365,12 @@ const PROVISIONER_PERMISSIONS = [
 ];
 
 const PINNED_RECONCILE_RETRY_MS = 30_000;
+
+/** A group that carries one of Hola's roles: its pk and its members' pks. */
+interface RoleGroup {
+  pk: string;
+  users: number[];
+}
 
 /** The subset of PROVISIONER_PERMISSIONS the group-binding calls need (named in diagnostics). */
 const POLICY_BINDING_PERMISSIONS = PROVISIONER_PERMISSIONS.filter((p) => p.startsWith('authentik_policies.'));
@@ -419,7 +446,7 @@ const AUTHENTIK_READY_PATH = '/-/health/ready/';
  * make the next attempt of the whole action find what an earlier one created.
  */
 const IDEMPOTENT_POST_PATHS: readonly RegExp[] = [
-  /^\/api\/v3\/rbac\/permissions\/assigned_by_users\/\d+\/assign\/$/,
+  /^\/api\/v3\/rbac\/permissions\/assigned_by_roles\/[^/]+\/assign\/$/,
   /^\/api\/v3\/core\/groups\/[^/]+\/(add_user|remove_user)\/$/,
   /^\/api\/v3\/core\/users\/\d+\/set_password\/$/,
 ];
@@ -1367,7 +1394,9 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     const account = pinned
       ? `the Authentik account that owns HOLA_AUTHENTIK_API_TOKEN (${PROVISIONER_USERNAME} if Hola created it)`
       : `the ${PROVISIONER_USERNAME} service account`;
-    const manual = 'Grant them in Authentik (Directory > Users > account > Permissions > Assign global permission)';
+    const manual =
+      `Grant them in Authentik through a role: add the account to the ${PROVISIONER_GROUP} group ` +
+      `(Directory > Groups), which carries the ${PROVISIONER_ROLE} role that holds them`;
     let remedy: string;
     switch (pinned ? this.pinnedOutcome : undefined) {
       case 'no-bootstrap':
@@ -1386,7 +1415,9 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
           `"Could not reconcile permissions" warning in the server log). Fix that token, or ${manual.charAt(0).toLowerCase()}${manual.slice(1)}`;
         break;
       case 'granted':
-        remedy = `Hola granted them at start but Authentik still answers 403; check the account's permissions and roles in Authentik`;
+        remedy =
+          `Hola granted them at start but Authentik still answers 403; check in Authentik that the account ` +
+          `is in the ${PROVISIONER_GROUP} group and that the group's ${PROVISIONER_ROLE} role holds them`;
         break;
       default:
         remedy = manual;
@@ -1878,6 +1909,10 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     const baseDn = this.config.ldapBaseDn;
     const bindDn = `cn=${username},ou=users,${baseDn}`;
 
+    // Resolved before anything is created: without the group, a new bind account
+    // could not search the directory, so the deploy stops here instead.
+    const searchGroupPk = await this.ldapBindGroupPk();
+
     // Create the bind service account on first provision; reuse it on re-deploy.
     let bindAccountPk = input.existingRef?.mode === 'native-ldap' ? input.existingRef.bindAccountPk : undefined;
     if (bindAccountPk == null) {
@@ -1885,12 +1920,14 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
         username,
         name: `Hola ${input.appName} LDAP bind`,
         type: 'service_account',
-        path: 'goauthentik.io/outposts/ldap',
+        path: LDAP_BIND_ACCOUNT_PATH,
         is_active: true,
       });
       bindAccountPk = user.pk;
-      await this.grantLdapSearch(bindAccountPk);
     }
+    // Every deploy, a reused account too (an account made by an older release
+    // held a direct grant instead). Joining twice changes nothing.
+    await this.addLdapBindAccountToGroup(searchGroupPk, bindAccountPk, username);
     // (Re)set the bind password and inject it fresh each deploy.
     await this.api('POST', `/api/v3/core/users/${bindAccountPk}/set_password/`, { password });
 
@@ -1915,6 +1952,11 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * token: reading a token's key (`view_key`) and creating outposts are broader
    * rights than day-to-day provisioning needs, and this runs once at startup. That
    * keeps the least-privilege scoped account exactly as narrow as it already is.
+   *
+   * It also ensures the directory-search grant for bind accounts (group
+   * `hola-ldap-bind` carrying role `hola-ldap-search`) and adds the bind accounts
+   * Hola already made to that group. Creating a role and granting it a permission
+   * are admin rights, which is why the scoped account never does either.
    */
   async ensureLdapOutpost(): Promise<{ token: string; baseDn: string }> {
     const bootstrapToken = this.config.authentikBootstrapToken;
@@ -1923,6 +1965,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
         'Cannot provision the LDAP outpost: no Authentik admin bootstrap token is configured',
       );
     }
+    const searchGroup = await this.ensureLdapBindGroup(bootstrapToken);
+    await this.addExistingLdapBindAccounts(bootstrapToken, searchGroup);
     const baseDn = this.config.ldapBaseDn;
     const providerPk = await this.ensureLdapProvider(bootstrapToken, baseDn);
     // Authentik only serves an outpost the providers that are backed by an
@@ -2053,19 +2097,164 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     }
   }
 
-  /** Grant the bind account directory-search rights. Best-effort: the permission
-   *  codename can vary by Authentik version, so a failure is logged, not fatal. */
-  private async grantLdapSearch(userPk: number): Promise<void> {
-    try {
-      await this.api('POST', `/api/v3/rbac/permissions/assigned_by_users/${userPk}/assign/`, {
-        permissions: ['authentik_providers_ldap.search_full_directory'],
+  /**
+   * Ensure group `hola-ldap-bind` carrying role `hola-ldap-search`, with the admin
+   * token. Concurrent callers (the start-up pass and an LDAP deploy racing it) share
+   * one attempt, so the role and the group are never created twice.
+   */
+  private ensureLdapBindGroup(adminToken: string): Promise<RoleGroup> {
+    this.ldapBindGroupInFlight ??= this.ensureRoleGroup(
+      adminToken,
+      LDAP_BIND_GROUP,
+      LDAP_SEARCH_ROLE,
+      LDAP_SEARCH_PERMISSIONS,
+    )
+      .then((group) => {
+        this.ldapBindGroupCachedPk = group.pk;
+        return group;
+      })
+      .finally(() => {
+        this.ldapBindGroupInFlight = undefined;
       });
-    } catch (error) {
-      this.logger.warn('Could not assign LDAP search permission (verify codename for your Authentik version)', {
-        userPk,
-        error: error instanceof Error ? error.message : String(error),
-      });
+    return this.ldapBindGroupInFlight;
+  }
+  private ldapBindGroupInFlight?: Promise<RoleGroup>;
+  private ldapBindGroupCachedPk?: string;
+
+  /**
+   * The pk of `hola-ldap-bind` for a deploy. Ensured with the admin token when one
+   * is configured; otherwise looked up with the provisioning token, and a missing
+   * group is an error: a bind account outside it could bind but not search.
+   */
+  private async ldapBindGroupPk(): Promise<string> {
+    if (this.ldapBindGroupCachedPk) return this.ldapBindGroupCachedPk;
+    const adminToken = this.config.authentikBootstrapToken;
+    if (adminToken) {
+      try {
+        return (await this.ensureLdapBindGroup(adminToken)).pk;
+      } catch (error) {
+        throw new ProvisioningError(
+          `Could not ensure the ${LDAP_BIND_GROUP} group, which gives LDAP bind accounts directory search: ` +
+            (error instanceof Error ? error.message : String(error)),
+          (error as ProvisioningError).details,
+        );
+      }
     }
+    const found = (
+      await this.api<{ results?: Array<{ pk: string; name: string }> }>(
+        'GET',
+        `/api/v3/core/groups/?name=${encodeURIComponent(LDAP_BIND_GROUP)}`,
+      )
+    ).results?.find((g) => g.name === LDAP_BIND_GROUP);
+    if (!found) {
+      throw new ProvisioningError(
+        `The ${LDAP_BIND_GROUP} group does not exist in Authentik, so an LDAP bind account could not search ` +
+          `the directory. Hola creates it at start when HOLA_AUTHENTIK_BOOTSTRAP_TOKEN is set; otherwise create ` +
+          `a group ${LDAP_BIND_GROUP} carrying a role that holds ${LDAP_SEARCH_PERMISSIONS.join(', ')}`,
+      );
+    }
+    this.ldapBindGroupCachedPk = found.pk;
+    return found.pk;
+  }
+
+  /** Add a bind account to `hola-ldap-bind` (provisioning token). A failure fails the deploy. */
+  private async addLdapBindAccountToGroup(groupPk: string, userPk: number, username: string): Promise<void> {
+    try {
+      await this.api('POST', `/api/v3/core/groups/${groupPk}/add_user/`, { pk: userPk });
+    } catch (error) {
+      // Resolve the group again next time: it may have been deleted since it was cached.
+      this.ldapBindGroupCachedPk = undefined;
+      throw new ProvisioningError(
+        `Could not add LDAP bind account ${username} to the ${LDAP_BIND_GROUP} group, which gives it directory ` +
+          `search: ${error instanceof Error ? error.message : String(error)}`,
+        (error as ProvisioningError).details,
+      );
+    }
+  }
+
+  /**
+   * Add the bind accounts Hola made before this release to `hola-ldap-bind`. They
+   * still search through their old grant (a direct permission on 2025.10, the
+   * `ak-migrated-role--user-<pk>` role Authentik 2025.12 creates from it), which is
+   * left in place; this puts every bind account on the same role.
+   */
+  private async addExistingLdapBindAccounts(adminToken: string, group: RoleGroup): Promise<void> {
+    const members = new Set(group.users);
+    const path = encodeURIComponent(LDAP_BIND_ACCOUNT_PATH);
+    let added = 0;
+    for (let page = 1; page > 0;) {
+      const res = await this.request<{
+        results?: Array<{ pk: number; username?: string; path?: string }>;
+        pagination?: { next?: number };
+      }>(adminToken, 'GET', `/api/v3/core/users/?path=${path}&page_size=100&page=${page}`);
+      for (const user of res.results ?? []) {
+        // Exact path and Hola's prefix: the filter is not trusted to have narrowed the list.
+        if (user.path !== LDAP_BIND_ACCOUNT_PATH || !user.username?.startsWith('hola-')) continue;
+        if (members.has(user.pk)) continue;
+        await this.request(adminToken, 'POST', `/api/v3/core/groups/${group.pk}/add_user/`, { pk: user.pk });
+        members.add(user.pk);
+        added++;
+      }
+      const next = res.pagination?.next ?? 0;
+      page = next > page ? next : 0;
+    }
+    if (added > 0) this.logger.info('Added existing LDAP bind accounts to the search group', { added });
+  }
+
+  /**
+   * Find or create role `roleName` holding `permissions`, and group `groupName`
+   * carrying it, with the admin token. Every step is a lookup first, so a re-run
+   * (every start) changes nothing. The permission assignment is repeated each time:
+   * Authentik's assign adds what is missing and keeps what is there, so a permission
+   * added to the set in a later release reaches an existing role.
+   */
+  private async ensureRoleGroup(
+    adminToken: string,
+    groupName: string,
+    roleName: string,
+    permissions: readonly string[],
+  ): Promise<RoleGroup> {
+    const roleUuid = await this.ensureRole(adminToken, roleName);
+    await this.request(adminToken, 'POST', `/api/v3/rbac/permissions/assigned_by_roles/${roleUuid}/assign/`, {
+      permissions,
+    });
+    type Group = { pk: string; name: string; roles?: string[]; users?: number[] };
+    const found = (
+      await this.request<{ results?: Group[] }>(
+        adminToken,
+        'GET',
+        `/api/v3/core/groups/?name=${encodeURIComponent(groupName)}`,
+      )
+    ).results?.find((g) => g.name === groupName);
+    if (!found) {
+      const created = await this.request<Group>(adminToken, 'POST', '/api/v3/core/groups/', {
+        name: groupName,
+        roles: [roleUuid],
+      });
+      this.logger.info('Created Authentik group carrying a Hola role', { group: groupName, role: roleName });
+      return { pk: created.pk, users: created.users ?? [] };
+    }
+    const roles = found.roles ?? [];
+    if (!roles.includes(roleUuid)) {
+      // Keep any role an operator added; only Hola's is required.
+      await this.request(adminToken, 'PATCH', `/api/v3/core/groups/${found.pk}/`, { roles: [...roles, roleUuid] });
+      this.logger.info('Attached a Hola role to an existing Authentik group', { group: groupName, role: roleName });
+    }
+    return { pk: found.pk, users: found.users ?? [] };
+  }
+
+  private async ensureRole(adminToken: string, name: string): Promise<string> {
+    const found = (
+      await this.request<{ results?: Array<{ pk: string; name: string }> }>(
+        adminToken,
+        'GET',
+        `/api/v3/rbac/roles/?name=${encodeURIComponent(name)}`,
+      )
+    ).results?.find((r) => r.name === name);
+    if (found) return found.pk;
+    const created = await this.request<{ pk: string }>(adminToken, 'POST', '/api/v3/rbac/roles/', { name });
+    this.logger.info('Created Authentik role', { role: name });
+    return created.pk;
   }
 
   private oidcEnv(
@@ -2304,18 +2493,19 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
 
   /**
    * Converge a PINNED token's account onto PROVISIONER_PERMISSIONS (once per
-   * process). The permission assignment otherwise lives only in
-   * bootstrapScopedToken, which a pinned HOLA_AUTHENTIK_API_TOKEN skips, so an
-   * install with a pinned token never received permissions added in a later
-   * release. When an admin bootstrap token is ALSO configured (the compose stack
-   * passes both), the account that owns the pinned token is found via the
-   * self-service users/me endpoint (no permission needed) and, ONLY if it is
-   * Hola's own provisioner account, granted the full set with the bootstrap token.
+   * process). The grant otherwise lives only in bootstrapScopedToken, which a
+   * pinned HOLA_AUTHENTIK_API_TOKEN skips, so an install with a pinned token never
+   * received permissions added in a later release. When an admin bootstrap token is
+   * ALSO configured (the compose stack passes both), the account that owns the
+   * pinned token is found via the self-service users/me endpoint (no permission
+   * needed) and, ONLY if it is Hola's own provisioner account, added with the
+   * bootstrap token to the `hola-provisioner` group, whose role holds the set.
    * Any other account (a human admin, a deliberately scoped account) is left alone
-   * unless the operator opts in with HOLA_AUTHENTIK_RECONCILE_PINNED=1: this grant
-   * includes assign_user_permissions and is never taken back. Superusers already
-   * hold everything. A failure only warns (retried on a later call, at most every
-   * 30 s); the 403 diagnostic on the bindings path then tells the operator what to do.
+   * unless the operator opts in with HOLA_AUTHENTIK_RECONCILE_PINNED=1: the set
+   * includes change_user and reset_user_password, and Hola never removes the
+   * account from the group. Superusers already hold everything. A failure only
+   * warns (retried on a later call, at most every 30 s); the 403 diagnostic on the
+   * bindings path then tells the operator what to do.
    */
   private reconcilePinnedTokenPermissions(pinnedToken: string): Promise<void> {
     const bootstrapToken = this.config.authentikBootstrapToken;
@@ -2351,10 +2541,11 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
           );
           return;
         }
-        await this.assignProvisionerPermissions(bootstrapToken, user.pk);
+        await this.ensureProvisionerAccess(bootstrapToken, user.pk);
         this.pinnedOutcome = 'granted';
         this.logger.info('Granted the provisioner permission set to the pinned Authentik API token account', {
           username: user.username,
+          group: PROVISIONER_GROUP,
           permissions: PROVISIONER_PERMISSIONS.length,
         });
       } catch (error) {
@@ -2368,17 +2559,26 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     return this.pinnedReconcilePromise;
   }
 
-  /** Assign the full PROVISIONER_PERMISSIONS set to a user (idempotent). Shared by both token modes. */
-  private async assignProvisionerPermissions(token: string, userPk: number): Promise<void> {
-    await this.request(token, 'POST', `/api/v3/rbac/permissions/assigned_by_users/${userPk}/assign/`, {
-      permissions: PROVISIONER_PERMISSIONS,
-    });
+  /**
+   * Give an account the full PROVISIONER_PERMISSIONS set (idempotent), with the admin
+   * token: role `hola-provisioner` holds the set, group `hola-provisioner` carries
+   * the role, and the account joins the group. Shared by both token modes.
+   *
+   * A permission an older release assigned to the account directly (2025.10), or
+   * the `ak-migrated-role--user-<pk>` role Authentik 2025.12 makes from it, is left
+   * alone: the role takes effect beside it, and removing it is a separate cleanup.
+   */
+  private async ensureProvisionerAccess(adminToken: string, userPk: number): Promise<void> {
+    const group = await this.ensureRoleGroup(adminToken, PROVISIONER_GROUP, PROVISIONER_ROLE, PROVISIONER_PERMISSIONS);
+    if (group.users.includes(userPk)) return;
+    await this.request(adminToken, 'POST', `/api/v3/core/groups/${group.pk}/add_user/`, { pk: userPk });
+    this.logger.info('Added an account to the provisioner group', { group: PROVISIONER_GROUP, userPk });
   }
 
   /** Idempotently ensure the provisioner service account + perms + API token. */
   private async bootstrapScopedToken(bootstrapToken: string): Promise<string> {
     const userPk = await this.ensureProvisionerUser(bootstrapToken);
-    await this.assignProvisionerPermissions(bootstrapToken, userPk);
+    await this.ensureProvisionerAccess(bootstrapToken, userPk);
     const key = await this.ensureProvisionerToken(bootstrapToken, userPk);
     this.logger.info('Bootstrapped scoped provisioning token', { userPk });
     return key;

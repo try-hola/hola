@@ -15,7 +15,7 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import { randomBytes } from 'crypto';
 
-import { RealAuthentikProvisionerService } from '../../services/core/provisioner';
+import { PROVISIONER_PERMISSIONS, RealAuthentikProvisionerService } from '../../services/core/provisioner';
 import type { AuthConfig } from '../../config/auth';
 
 const execAsync = promisify(exec);
@@ -71,6 +71,85 @@ async function akGet(path: string): Promise<{ status: number; body: unknown }> {
   return { status: res.status, body: text ? JSON.parse(text) : undefined };
 }
 
+/** Authenticated POST (the admin token unless another is given); returns { status, body }. */
+async function akPost(
+  path: string,
+  body: unknown,
+  token = BOOTSTRAP_TOKEN,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let parsed: Record<string, unknown> = { text };
+  try {
+    if (text) parsed = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    // not JSON: keep the text
+  }
+  return { status: res.status, body: parsed };
+}
+
+type Named = { pk: string; name: string };
+type GroupView = Named & { roles: string[]; users: number[] };
+
+/** The one role named `name`, and the permissions it holds as `app_label.codename`. */
+async function roleNamed(name: string): Promise<{ uuid: string; permissions: Set<string> }> {
+  const roles = (await akGet(`/api/v3/rbac/roles/?name=${encodeURIComponent(name)}`)) as {
+    status: number;
+    body: { results: Named[] };
+  };
+  expect(roles.status).toBe(200);
+  const matching = roles.body.results.filter((r) => r.name === name);
+  expect(matching.length).toBe(1);
+  const perms = (await akGet(`/api/v3/rbac/permissions/?role=${matching[0].pk}&page_size=200`)) as {
+    status: number;
+    body: { results: Array<{ app_label: string; codename: string }> };
+  };
+  expect(perms.status).toBe(200);
+  return { uuid: matching[0].pk, permissions: new Set(perms.body.results.map((p) => `${p.app_label}.${p.codename}`)) };
+}
+
+/** The one group named `name`, with its roles and members. */
+async function groupNamed(name: string): Promise<GroupView> {
+  const groups = (await akGet(`/api/v3/core/groups/?name=${encodeURIComponent(name)}`)) as {
+    status: number;
+    body: { results: GroupView[] };
+  };
+  expect(groups.status).toBe(200);
+  const matching = groups.body.results.filter((g) => g.name === name);
+  expect(matching.length).toBe(1);
+  return matching[0];
+}
+
+/**
+ * The provisioner account holds exactly PROVISIONER_PERMISSIONS through group
+ * `hola-provisioner`, which carries role `hola-provisioner`. Returns the account's pk.
+ */
+async function expectProvisionerShape(): Promise<number> {
+  const users = (await akGet('/api/v3/core/users/?username=hola-provisioner')) as {
+    body: { results: Array<{ pk: number; is_superuser: boolean }> };
+  };
+  expect(users.body.results.length).toBe(1);
+  const account = users.body.results[0];
+  expect(account.is_superuser).toBe(false);
+
+  const role = await roleNamed('hola-provisioner');
+  expect([...role.permissions].sort()).toEqual([...PROVISIONER_PERMISSIONS].sort());
+  const group = await groupNamed('hola-provisioner');
+  expect(group.roles).toContain(role.uuid);
+  expect(group.users).toContain(account.pk);
+  return account.pk;
+}
+
+const SCOPED_CONFIG = (): AuthConfig => ({
+  ...config,
+  authentikApiToken: undefined,
+  authentikBootstrapToken: BOOTSTRAP_TOKEN,
+});
+
 // Authentik's default flows/providers are created by a worker blueprint task that
 // lags the API coming up: `/api/v3/admin/version/` answers OK well before
 // `default-provider-authorization-implicit-consent` exists. Every provisioning mode
@@ -108,7 +187,7 @@ async function waitForApi(timeoutMs = 300_000): Promise<void> {
         `Authentik not ready in ${timeoutMs}ms (api=${apiReady}, default flows pending). Last server logs:\n${logs.stdout}\n${logs.stderr}`,
       );
     }
-    await new Promise(r => setTimeout(r, 3_000));
+    await new Promise((r) => setTimeout(r, 3_000));
   }
 }
 
@@ -128,11 +207,14 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     const pg = await sh(
       `docker run -d --name ${PG} --network ${NET} ` +
         `-e POSTGRES_USER=authentik -e POSTGRES_PASSWORD=${PG_PASS} -e POSTGRES_DB=authentik ${PG_IMAGE}`,
-      120_000
+      120_000,
     );
     if (!pg.ok) throw new Error(`failed to start postgres: ${pg.stderr}`);
 
-    const server = await sh(`docker run -d --name ${SERVER} --network ${NET} -p ${HOST_PORT}:9000 ${akEnv} ${IMAGE} server`, 180_000);
+    const server = await sh(
+      `docker run -d --name ${SERVER} --network ${NET} -p ${HOST_PORT}:9000 ${akEnv} ${IMAGE} server`,
+      180_000,
+    );
     if (!server.ok) throw new Error(`failed to start authentik-server: ${server.stderr}`);
 
     // The worker runs the bootstrap task that creates the akadmin user + API token,
@@ -169,7 +251,9 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     };
     expect(provider.status).toBe(200);
     expect(provider.body.client_id).toBe(result.env.CID);
-    expect(JSON.stringify(provider.body.redirect_uris)).toContain('https://gitea.example.com/user/oauth2/authentik/callback');
+    expect(JSON.stringify(provider.body.redirect_uris)).toContain(
+      'https://gitea.example.com/user/oauth2/authentik/callback',
+    );
 
     // The application exists and points at the provider.
     const app = await akGet(`/api/v3/core/applications/${result.ref.applicationSlug}/`);
@@ -269,9 +353,102 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     expect((await akGet(`/api/v3/providers/proxy/${first.ref.providerPk}/`)).status).toBe(404);
   }, 120_000);
 
+  test('every permission the provisioner role holds names exactly one Authentik permission', async () => {
+    for (const perm of PROVISIONER_PERMISSIONS) {
+      const [app, codename] = perm.split('.');
+      const found = (await akGet(`/api/v3/rbac/permissions/?codename=${codename}&content_type__app_label=${app}`)) as {
+        status: number;
+        body: { results: unknown[] };
+      };
+      expect(found.status).toBe(200);
+      expect({ perm, matches: found.body.results.length }).toEqual({ perm, matches: 1 });
+    }
+  }, 120_000);
+
+  test('an install upgraded from direct grants converges onto the role, and its old grant is left alone', async () => {
+    // What installs made by earlier releases hold: the hola-provisioner account with
+    // its permissions assigned to it directly. On Authentik 2025.12 and later that
+    // endpoint is gone and the upgrade has moved the grant to ak-migrated-role--user-<pk>.
+    const legacySet = [...PROVISIONER_PERMISSIONS];
+    const created = await akPost('/api/v3/core/users/service_account/', {
+      name: 'hola-provisioner',
+      create_group: false,
+    });
+    expect(created.status).toBe(200);
+    const userPk = created.body.user_pk as number;
+    const direct = await akPost(`/api/v3/rbac/permissions/assigned_by_users/${userPk}/assign/`, {
+      permissions: [...legacySet, 'authentik_core.assign_user_permissions'],
+    });
+    let migratedRole: string | undefined;
+    if (direct.status === 404 || direct.status === 405) {
+      const role = await akPost('/api/v3/rbac/roles/', { name: `ak-migrated-role--user-${userPk}` });
+      expect(role.status).toBe(201);
+      migratedRole = role.body.pk as string;
+      expect(
+        (await akPost(`/api/v3/rbac/permissions/assigned_by_roles/${migratedRole}/assign/`, { permissions: legacySet }))
+          .status,
+      ).toBe(200);
+      expect((await akPost(`/api/v3/rbac/roles/${migratedRole}/add_user/`, { pk: userPk })).status).toBe(204);
+    } else {
+      expect(direct.status).toBe(200);
+    }
+
+    const svc = new RealAuthentikProvisionerService(SCOPED_CONFIG());
+    const oidc = await svc.provision({
+      deploymentId: 'dep-upgraded-oidc-01',
+      appName: 'gitea',
+      mode: 'native-oidc',
+      host: 'upgraded.example.com',
+      oidc: {
+        redirectPath: '/cb',
+        scopes: ['openid'],
+        env: { issuer: 'I', clientId: 'C', clientSecret: 'S', redirectUri: 'R' },
+      },
+    });
+    expect((await akGet(`/api/v3/providers/oauth2/${oidc.ref.providerPk}/`)).status).toBe(200);
+    await svc.deprovision({ deploymentId: 'dep-upgraded-oidc-01', ref: oidc.ref });
+
+    expect(await expectProvisionerShape()).toBe(userPk);
+    if (migratedRole) {
+      expect((await akGet(`/api/v3/rbac/roles/${migratedRole}/`)).status).toBe(200);
+    } else {
+      const held = (await akGet(`/api/v3/rbac/permissions/?user=${userPk}&page_size=200`)) as {
+        body: { results: Array<{ codename: string }> };
+      };
+      expect(held.body.results.some((p) => p.codename === 'add_application')).toBe(true);
+    }
+
+    // A second process changes nothing: still one role, one group, one membership.
+    await new RealAuthentikProvisionerService(SCOPED_CONFIG()).healthCheck();
+    expect(await expectProvisionerShape()).toBe(userPk);
+  }, 180_000);
+
+  test('the scoped account cannot grant itself, or anyone, a permission', async () => {
+    const svc = new RealAuthentikProvisionerService(SCOPED_CONFIG());
+    expect((await svc.healthCheck()).healthy).toBe(true);
+    const key = (await akGet('/api/v3/core/tokens/hola-provisioner-token/view_key/')) as { body: { key: string } };
+    expect(key.body.key).toBeTruthy();
+    const { uuid } = await roleNamed('hola-provisioner');
+
+    expect(
+      (
+        await akPost(
+          `/api/v3/rbac/permissions/assigned_by_roles/${uuid}/assign/`,
+          { permissions: ['authentik_core.add_token'] },
+          key.body.key,
+        )
+      ).status,
+    ).toBe(403);
+    expect((await akPost('/api/v3/rbac/roles/', { name: 'hola-it-escalation' }, key.body.key)).status).toBe(403);
+  }, 120_000);
+
   test('scoped-token bootstrap: self-mints a non-superuser token and provisions with it', async () => {
     // No direct API token — force the self-bootstrap path from the admin token.
-    const svc = new RealAuthentikProvisionerService({ ...config, authentikApiToken: undefined, authentikBootstrapToken: BOOTSTRAP_TOKEN });
+    const svc = new RealAuthentikProvisionerService({
+      ...config,
+      authentikApiToken: undefined,
+      authentikBootstrapToken: BOOTSTRAP_TOKEN,
+    });
 
     // native-oidc through the scoped token (exercises provider/app/flows/scope mappings).
     const oidc = await svc.provision({
@@ -279,12 +456,18 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
       appName: 'gitea',
       mode: 'native-oidc',
       host: 'g.example.com',
-      oidc: { redirectPath: '/cb', scopes: ['openid', 'email'], env: { issuer: 'I', clientId: 'C', clientSecret: 'S', redirectUri: 'R' } },
+      oidc: {
+        redirectPath: '/cb',
+        scopes: ['openid', 'email'],
+        env: { issuer: 'I', clientId: 'C', clientSecret: 'S', redirectUri: 'R' },
+      },
     });
     expect((await akGet(`/api/v3/providers/oauth2/${oidc.ref.providerPk}/`)).status).toBe(200);
     await svc.deprovision({ deploymentId: 'dep-scoped-oidc-01', ref: oidc.ref });
 
-    // native-ldap through the scoped token (exercises create_user + set_password + the grant).
+    // native-ldap through the scoped token (exercises create_user + set_password + joining
+    // the search group, which the start-up pass ensures with the admin token).
+    await svc.ensureLdapOutpost();
     const ldap = await svc.provision({
       deploymentId: 'dep-scoped-ldap-01',
       appName: 'nextcloud',
@@ -293,22 +476,22 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
       ldap: { env: { host: 'H', port: 'P', bindDn: 'BIND_DN', bindPassword: 'BIND_PW', baseDn: 'BASE_DN' } },
     });
     expect((await akGet(`/api/v3/core/users/${ldap.ref.bindAccountPk}/`)).status).toBe(200);
+    expect((await groupNamed('hola-ldap-bind')).users).toContain(ldap.ref.bindAccountPk!);
     await svc.deprovision({ deploymentId: 'dep-scoped-ldap-01', ref: ldap.ref });
 
-    // The bootstrapped service account exists and is NOT a superuser.
-    const users = (await akGet('/api/v3/core/users/?username=hola-provisioner')) as {
-      status: number;
-      body: { results: Array<{ is_superuser: boolean }> };
-    };
-    expect(users.status).toBe(200);
-    expect(users.body.results.length).toBeGreaterThan(0);
-    expect(users.body.results[0].is_superuser).toBe(false);
-  }, 120_000);
+    // The bootstrapped service account exists, is NOT a superuser, and holds its
+    // permissions through group hola-provisioner and its role.
+    await expectProvisionerShape();
+  }, 180_000);
 
   test('forward-auth with allowedGroups through the scoped token: creates the group, binds it, then deprovisions (#621)', async () => {
     // Scoped token only (minted from the admin token): the policy-binding calls need
     // the view/add/delete_policybinding permissions in PROVISIONER_PERMISSIONS.
-    const svc = new RealAuthentikProvisionerService({ ...config, authentikApiToken: undefined, authentikBootstrapToken: BOOTSTRAP_TOKEN });
+    const svc = new RealAuthentikProvisionerService({
+      ...config,
+      authentikApiToken: undefined,
+      authentikBootstrapToken: BOOTSTRAP_TOKEN,
+    });
     const result = await svc.provision({
       deploymentId: 'dep-fwdgrp-0001abcd',
       appName: 'grafana',
@@ -331,7 +514,7 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
       body: { results: Array<{ group: string | null }> };
     };
     expect(bindings.status).toBe(200);
-    expect(bindings.body.results.map(b => b.group)).toEqual([group.body.results[0].pk]);
+    expect(bindings.body.results.map((b) => b.group)).toEqual([group.body.results[0].pk]);
 
     // Reusing the saved ref (restart path) reconciles idempotently: still one binding.
     await svc.provision({
@@ -357,7 +540,9 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
   }, 120_000);
 
   test('native-ldap: provisions a real bind service account, then deletes it', async () => {
-    const svc = new RealAuthentikProvisionerService(config);
+    // The compose stack passes the admin token too; with it, the search group is
+    // ensured on the first LDAP deploy even before the start-up pass ran.
+    const svc = new RealAuthentikProvisionerService({ ...config, authentikBootstrapToken: BOOTSTRAP_TOKEN });
     const result = await svc.provision({
       deploymentId: 'dep-ldap-0003abcd',
       appName: 'nextcloud',
@@ -375,14 +560,25 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     const user = await akGet(`/api/v3/core/users/${result.ref.bindAccountPk}/`);
     expect(user.status).toBe(200);
 
-    // ...and was granted directory-search rights (regression guard for the grant
-    // endpoint/codename — this is otherwise a best-effort, swallowed call).
-    const perms = (await akGet(`/api/v3/rbac/permissions/?user=${result.ref.bindAccountPk}`)) as {
-      status: number;
-      body: { results: Array<{ app_label: string; codename: string }> };
-    };
-    expect(perms.status).toBe(200);
-    expect(perms.body.results.some(p => p.app_label === 'authentik_providers_ldap' && p.codename === 'search_full_directory')).toBe(true);
+    // ...and searches the directory through group hola-ldap-bind, whose role
+    // hola-ldap-search holds exactly that permission.
+    const role = await roleNamed('hola-ldap-search');
+    expect([...role.permissions]).toEqual(['authentik_providers_ldap.search_full_directory']);
+    const group = await groupNamed('hola-ldap-bind');
+    expect(group.roles).toContain(role.uuid);
+    expect(group.users).toContain(result.ref.bindAccountPk!);
+
+    // A redeploy keeps it there, without a second role or group.
+    await svc.provision({
+      deploymentId: 'dep-ldap-0003abcd',
+      appName: 'nextcloud',
+      mode: 'native-ldap',
+      host: 'nextcloud.example.com',
+      ldap: { env: { host: 'H', port: 'P', bindDn: 'BIND_DN', bindPassword: 'BIND_PW', baseDn: 'BASE_DN' } },
+      existingRef: result.ref,
+    });
+    expect((await groupNamed('hola-ldap-bind')).users).toContain(result.ref.bindAccountPk!);
+    await roleNamed('hola-ldap-search');
 
     await svc.deprovision({ deploymentId: 'dep-ldap-0003abcd', ref: result.ref });
     expect((await akGet(`/api/v3/core/users/${result.ref.bindAccountPk}/`)).status).toBe(404);
@@ -393,12 +589,16 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     // Use the self-bootstrapped scoped token (not the superuser admin token) so this
     // also verifies the scoped permission set can add the flow + stage bindings.
     const svc = new RealAuthentikProvisionerService({
-      ...config, authentikApiToken: undefined, authentikBootstrapToken: BOOTSTRAP_TOKEN, adminEmail: 'recovery-it@example.com',
+      ...config,
+      authentikApiToken: undefined,
+      authentikBootstrapToken: BOOTSTRAP_TOKEN,
+      adminEmail: 'recovery-it@example.com',
     });
 
     // Precondition: confirm Authentik really ships no recovery flow out of the box.
     const before = (await akGet('/api/v3/flows/instances/?designation=recovery')) as {
-      status: number; body: { results: unknown[] };
+      status: number;
+      body: { results: unknown[] };
     };
     expect(before.body.results.length).toBe(0);
 
@@ -414,16 +614,19 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     // reused stages (prompt + user-write) PLUS the appended Login stage so setting
     // the password also signs the operator in.
     const after = (await akGet('/api/v3/flows/instances/?designation=recovery')) as {
-      status: number; body: { results: Array<{ pk: string; slug: string }> };
+      status: number;
+      body: { results: Array<{ pk: string; slug: string }> };
     };
-    const flow = after.body.results.find(f => f.slug === 'hola-recovery');
+    const flow = after.body.results.find((f) => f.slug === 'hola-recovery');
     expect(flow).toBeDefined();
     const brand = (await akGet('/api/v3/core/brands/?default=true')) as {
-      status: number; body: { results: Array<{ flow_recovery: string | null }> };
+      status: number;
+      body: { results: Array<{ flow_recovery: string | null }> };
     };
     expect(brand.body.results[0].flow_recovery).toBe(flow!.pk);
     const bindings = (await akGet(`/api/v3/flows/bindings/?target=${flow!.pk}`)) as {
-      status: number; body: { results: Array<{ stage: string; order: number }> };
+      status: number;
+      body: { results: Array<{ stage: string; order: number }> };
     };
     expect(bindings.body.results.length).toBe(3);
     // The final (highest-order) binding is Authentik's user_login stage, so
@@ -432,7 +635,8 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     // name__iexact and lists a password stage first — the original bug).
     const lastStage = [...bindings.body.results].sort((a, b) => b.order - a.order)[0].stage;
     const allStages = (await akGet('/api/v3/stages/all/')) as {
-      status: number; body: { results: Array<{ pk: string; name: string; component: string }> };
+      status: number;
+      body: { results: Array<{ pk: string; name: string; component: string }> };
     };
     const expectedLogin = allStages.body.results.find(
       (s) => s.component === 'ak-stage-user-login-form' && s.name === 'default-authentication-login',

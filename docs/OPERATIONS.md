@@ -557,22 +557,44 @@ Set either value in `.env` and run `docker compose up -d server` to apply it.
 `authentik_policies.view_policybinding`, `add_policybinding` and `delete_policybinding`.
 Earlier releases did not grant them, so such installs failed with `failed to apply
 forward-auth group restriction` (a 403 from Authentik); apps without `allowedGroups`
-were never affected. From this release, **on start Hola may assign its permission set
+were never affected. From this release, **on start Hola may give its permission set
 (now including those three) to Hola's own `hola-provisioner` account** when a
 `HOLA_AUTHENTIK_BOOTSTRAP_TOKEN` is present. It **never changes any other account**
 unless you opt in with `HOLA_AUTHENTIK_RECONCILE_PINNED=1`, and it never removes a
 permission.
 
+**How the permissions are held.** Hola grants them through a role, not to the account
+directly: the role `hola-provisioner` holds the set, the group `hola-provisioner` carries
+the role, and the account is a member of the group. Authentik 2025.12 removed direct
+grants to users; a role reached through a group works on 2025.10 and on later releases.
+On every start Hola, with the bootstrap token, finds or creates the role and the group,
+assigns the set to the role (it only adds what is missing), and adds the account to the
+group if it is not a member. The account itself can no longer grant any permission.
+
+LDAP bind accounts search the directory the same way: the group `hola-ldap-bind`
+carries the role `hola-ldap-search`, which holds
+`authentik_providers_ldap.search_full_directory`. Hola ensures both at start and adds
+every new bind account to the group. If a bind account cannot be added, the app's
+deploy fails with an error that names the group. Earlier releases only logged a warning
+and left the account without search.
+
+On an install made by an earlier release, the accounts also keep the permissions that
+release assigned to them directly. After the upgrade to Authentik 2025.12, Authentik
+holds those in a role named `ak-migrated-role--user-<pk>`. Hola leaves those alone;
+deleting them once the accounts are in the groups above is safe but not needed.
+
 | Setup | What you do |
 | --- | --- |
-| Default (no `HOLA_AUTHENTIK_API_TOKEN`) | Nothing. Hola re-assigns the set to `hola-provisioner` on every start. |
-| Pinned token owned by `hola-provisioner`, bootstrap token set (the compose stack passes both) | Nothing. Hola finds the token's account and grants it the set. |
+| Default (no `HOLA_AUTHENTIK_API_TOKEN`) | Nothing. Hola keeps `hola-provisioner` in the `hola-provisioner` group on every start. |
+| Pinned token owned by `hola-provisioner`, bootstrap token set (the compose stack passes both) | Nothing. Hola finds the token's account and adds it to the group. |
 | Pinned token owned by a superuser | Nothing. A superuser already holds every permission. |
-| Pinned token owned by any other account, bootstrap token set | Grant the three permissions by hand (below), **or** set `HOLA_AUTHENTIK_RECONCILE_PINNED=1` and restart to let Hola grant that account its whole permission set. That set includes `assign_user_permissions`, `change_user` and `reset_user_password`, and Hola does not take it back. |
-| Pinned token, no bootstrap token | Grant the three permissions by hand. Hola cannot grant anything to itself. |
+| Pinned token owned by any other account, bootstrap token set | Grant the three permissions by hand (below), **or** set `HOLA_AUTHENTIK_RECONCILE_PINNED=1` and restart to let Hola add that account to the `hola-provisioner` group, which gives it the whole permission set. That set includes `change_user`, `reset_user_password` and `add_user_to_group`, and Hola does not take the account out of the group. |
+| Pinned token, no bootstrap token | Grant the permissions by hand. Hola cannot grant anything to itself. This also applies to the LDAP search group: create `hola-ldap-bind` carrying a role that holds `authentik_providers_ldap.search_full_directory`, or LDAP apps fail to deploy. |
 
-By hand: in Authentik, Directory > Users > the token's account > Permissions > Assign
-global permission, model "policy binding": view, add, delete. Until then, an install with
+By hand: in Authentik, give the account a role that holds the permissions. Under
+Directory > Roles, open or create a role and assign it the global permissions for the model
+"policy binding": view, add, delete. Then, under Directory > Groups, add the token's account
+to a group that carries that role (Hola's own is `hola-provisioner`). Until then, an install with
 `allowedGroups` fails with an error naming the endpoint, the account and the missing
 permissions, and which of the options above applies to your configuration. The server log
 records an info line when Hola makes a grant, and a warning if a grant fails.

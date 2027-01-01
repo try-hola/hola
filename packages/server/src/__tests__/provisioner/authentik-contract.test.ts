@@ -9,8 +9,9 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { RealAuthentikProvisionerService } from '../../services/core/provisioner';
+import { PROVISIONER_PERMISSIONS, RealAuthentikProvisionerService } from '../../services/core/provisioner';
 import type { AuthConfig } from '../../config/auth';
+import { FakeAuthentikRbac } from '../helpers/fake-authentik-rbac';
 
 const CONFIG: AuthConfig = {
   mode: 'authentik',
@@ -489,8 +490,22 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     },
   };
 
+  /** The provisioning token finds group hola-ldap-bind (made at start with the admin token). */
+  const ldapGroupHandler =
+    (opts: { groupExists?: boolean; addUserStatus?: number } = {}) =>
+    (call: RecordedCall): Response | undefined => {
+      if (call.method === 'GET' && call.path === '/api/v3/core/groups/?name=hola-ldap-bind') {
+        return json({ results: opts.groupExists === false ? [] : [{ pk: 'grp-ldap', name: 'hola-ldap-bind' }] });
+      }
+      if (call.method === 'POST' && call.path === '/api/v3/core/groups/grp-ldap/add_user/') {
+        const status = opts.addUserStatus ?? 204;
+        return status === 204 ? new Response(null, { status }) : json({ detail: 'denied' }, status);
+      }
+      return undefined;
+    };
+
   test('native-ldap provision creates a bind service account, sets its password, maps env', async () => {
-    installFetch();
+    installFetch(ldapGroupHandler());
     const svc = new RealAuthentikProvisionerService(CONFIG);
 
     const result = await svc.provision(LDAP_INPUT);
@@ -499,6 +514,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     const userCall = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/core/users/')!;
     expect(userCall).toBeDefined();
     expect((userCall.body as Record<string, unknown>).type).toBe('service_account');
+    expect((userCall.body as Record<string, unknown>).path).toBe('goauthentik.io/outposts/ldap');
     expect(calls.some((c) => c.method === 'POST' && /\/api\/v3\/core\/users\/88\/set_password\/$/.test(c.path))).toBe(
       true,
     );
@@ -512,8 +528,22 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     expect(result.ref).toMatchObject({ mode: 'native-ldap', bindAccountPk: 88 });
   });
 
-  test('native-ldap re-provision reuses the bind account (only resets the password)', async () => {
-    installFetch();
+  test('native-ldap provision gives the bind account directory search by adding it to hola-ldap-bind', async () => {
+    installFetch(ldapGroupHandler());
+    await new RealAuthentikProvisionerService(CONFIG).provision(LDAP_INPUT);
+
+    const add = calls.find((c) => c.path === '/api/v3/core/groups/grp-ldap/add_user/')!;
+    expect(add.body).toEqual({ pk: 88 });
+    expect(add.authorization).toBe('Bearer test-token');
+    // The group is resolved before the account is created, and nothing is granted directly:
+    // the provisioning account holds no right to assign a permission.
+    const order = calls.map((c) => `${c.method} ${c.path.split('?')[0]}`);
+    expect(order.indexOf('GET /api/v3/core/groups/')).toBeLessThan(order.indexOf('POST /api/v3/core/users/'));
+    expect(calls.some((c) => c.path.startsWith('/api/v3/rbac/'))).toBe(false);
+  });
+
+  test('native-ldap re-provision reuses the bind account (only resets the password) and keeps it in the group', async () => {
+    installFetch(ldapGroupHandler());
     const svc = new RealAuthentikProvisionerService(CONFIG);
 
     await svc.provision({ ...LDAP_INPUT, existingRef: { mode: 'native-ldap', bindAccountPk: 88 } });
@@ -521,6 +551,43 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     // No new user created; password re-set on the existing account.
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v3/core/users/')).toBe(false);
     expect(calls.some((c) => /\/api\/v3\/core\/users\/88\/set_password\/$/.test(c.path))).toBe(true);
+    // An account made by an older release (direct grant) joins the group on its next deploy.
+    expect(calls.find((c) => c.path === '/api/v3/core/groups/grp-ldap/add_user/')?.body).toEqual({ pk: 88 });
+  });
+
+  test('native-ldap fails the deploy, before creating an account, when hola-ldap-bind is missing', async () => {
+    installFetch(ldapGroupHandler({ groupExists: false }));
+    const svc = new RealAuthentikProvisionerService(CONFIG);
+
+    const err = await svc.provision(LDAP_INPUT).then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    expect(err).toBeDefined();
+    expect(err!.message).toContain('hola-ldap-bind');
+    expect(err!.message).toContain('authentik_providers_ldap.search_full_directory');
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v3/core/users/')).toBe(false);
+  });
+
+  test('native-ldap fails the deploy when the bind account cannot join hola-ldap-bind', async () => {
+    installFetch(ldapGroupHandler({ addUserStatus: 403 }));
+    const svc = new RealAuthentikProvisionerService(CONFIG);
+
+    const err = await svc.provision(LDAP_INPUT).then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    expect(err).toBeDefined();
+    expect(err!.message).toMatch(/Could not add LDAP bind account hola-nextcloud-\S+ to the hola-ldap-bind group/);
+    expect(err!.message).toContain('failed: 403');
+    // No password is set and no env is handed out for an account that cannot search.
+    expect(calls.some((c) => /\/set_password\/$/.test(c.path))).toBe(false);
+
+    // The group is looked up again on the next deploy (it may have been replaced).
+    calls.length = 0;
+    installFetch(ldapGroupHandler());
+    await svc.provision({ ...LDAP_INPUT, existingRef: { mode: 'native-ldap', bindAccountPk: 88 } });
+    expect(calls.some((c) => c.method === 'GET' && c.path === '/api/v3/core/groups/?name=hola-ldap-bind')).toBe(true);
   });
 
   test('native-ldap deprovision deletes the bind account', async () => {
@@ -1040,11 +1107,17 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     authentikBootstrapToken: 'admin-tok',
   };
   let bootCalls: Array<{ method: string; path: string; auth?: string; body?: Record<string, unknown> }>;
+  let rbac: FakeAuthentikRbac;
+  let tokenCreated: boolean;
+  let serviceAccountExists: boolean;
 
   beforeEach(() => {
     bootCalls = [];
+    rbac = new FakeAuthentikRbac('admin-tok');
+    rbac.tokenUsers.set('scoped-key-xyz', 9);
+    tokenCreated = false;
+    serviceAccountExists = false;
     originalFetch = globalThis.fetch;
-    let tokenCreated = false;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = new URL(typeof input === 'string' ? input : input.toString());
       const method = (init?.method ?? 'GET').toUpperCase();
@@ -1052,10 +1125,15 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
       const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
       bootCalls.push({ method, path: url.pathname, auth, body });
 
-      if (method === 'GET' && url.pathname === '/api/v3/core/users/') return json({ results: [] }); // no SA yet
-      if (method === 'POST' && url.pathname === '/api/v3/core/users/service_account/')
+      if (method === 'GET' && url.pathname === '/api/v3/core/users/' && url.searchParams.has('username')) {
+        return json({ results: serviceAccountExists ? [{ pk: 9 }] : [] });
+      }
+      if (method === 'POST' && url.pathname === '/api/v3/core/users/service_account/') {
+        serviceAccountExists = true;
         return json({ user_pk: 9, username: 'hola-provisioner' }, 201);
-      if (method === 'POST' && url.pathname === '/api/v3/rbac/permissions/assigned_by_users/9/assign/') return json({});
+      }
+      const fromRbac = rbac.answer(method, url, body, auth);
+      if (fromRbac) return fromRbac;
       if (method === 'GET' && url.pathname === '/api/v3/core/tokens/hola-provisioner-token/view_key/') {
         return tokenCreated ? json({ key: 'scoped-key-xyz' }) : new Response('gone', { status: 404 });
       }
@@ -1084,18 +1162,18 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     const svc = new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG);
     const result = await svc.provision(OIDC_INPUT);
 
-    // Bootstrap sequence ran with the ADMIN token: ensure SA, assign perms, mint + read token.
-    const boot = bootCalls.filter(
-      (c) =>
-        c.path === '/api/v3/core/users/service_account/' ||
-        c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/' ||
-        c.path === '/api/v3/core/tokens/',
-    );
-    expect(boot.length).toBe(3);
-    expect(boot.every((c) => c.auth === 'Bearer admin-tok')).toBe(true);
-    // Assigned a non-superuser permission set (a representative perm is present).
-    const assign = bootCalls.find((c) => c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/')!;
-    expect(assign.body!.permissions as string[]).toContain('authentik_providers_oauth2.add_oauth2provider');
+    // Bootstrap ran with the ADMIN token: ensure SA, the role, its grant, the group, membership, the token.
+    const boot = bootCalls.filter((c) => c.method === 'POST' && c.path !== '/api/v3/providers/oauth2/');
+    expect(boot.map((c) => c.path)).toEqual([
+      '/api/v3/core/users/service_account/',
+      '/api/v3/rbac/roles/',
+      '/api/v3/rbac/permissions/assigned_by_roles/role-1/assign/',
+      '/api/v3/core/groups/',
+      '/api/v3/core/groups/group-1/add_user/',
+      '/api/v3/core/tokens/',
+      '/api/v3/core/applications/',
+    ]);
+    expect(boot.slice(0, 6).every((c) => c.auth === 'Bearer admin-tok')).toBe(true);
 
     // The actual provisioning calls used the SCOPED token, not the admin token.
     const providerCall = bootCalls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!;
@@ -1106,13 +1184,114 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     bootCalls.length = 0;
     await svc.provision({ ...OIDC_INPUT, deploymentId: 'dep-second-0002' });
     expect(bootCalls.some((c) => c.path === '/api/v3/core/users/service_account/')).toBe(false);
+    expect(bootCalls.some((c) => c.path.startsWith('/api/v3/rbac/'))).toBe(false);
     expect(bootCalls.find((c) => c.path === '/api/v3/providers/oauth2/')!.auth).toBe('Bearer scoped-key-xyz');
+  });
+
+  test('the account holds the permission set through group hola-provisioner and its role, never by direct grant', async () => {
+    await new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG).provision(OIDC_INPUT);
+
+    const role = rbac.roleByName('hola-provisioner')!;
+    expect([...role.permissions].sort()).toEqual([...PROVISIONER_PERMISSIONS].sort());
+    const group = rbac.groupByName('hola-provisioner')!;
+    expect(group.roles).toEqual([role.uuid]);
+    expect(group.users).toEqual([9]);
+    expect(rbac.calls.find((c) => c.method === 'POST' && c.path === '/api/v3/core/groups/')!.body).toEqual({
+      name: 'hola-provisioner',
+      roles: [role.uuid],
+    });
+    expect(rbac.calls.find((c) => c.path.endsWith('/add_user/'))!.body).toEqual({ pk: 9 });
+    for (const perm of PROVISIONER_PERMISSIONS) expect(rbac.permissionsOf(9).has(perm)).toBe(true);
+    // The endpoint Authentik 2025.12 removed is never called, and neither is the
+    // role endpoint 2025.12 added (membership goes through the group, on every version).
+    expect(bootCalls.some((c) => c.path.includes('/assigned_by_users/'))).toBe(false);
+    expect(bootCalls.some((c) => /\/rbac\/roles\/[^/]+\/add_user\//.test(c.path))).toBe(false);
+  });
+
+  test('the permission set grants nothing about permissions themselves', () => {
+    // assign_user_permissions was removed by Authentik 2026.2; the account no longer
+    // grants anything (LDAP bind accounts join a group instead).
+    for (const perm of PROVISIONER_PERMISSIONS) {
+      expect(perm).toMatch(/^[a-z0-9_]+\.[a-z0-9_]+$/);
+      expect(perm.startsWith('authentik_rbac.')).toBe(false);
+      expect(perm).not.toMatch(/\.(un)?assign_/);
+    }
+    expect(PROVISIONER_PERMISSIONS).toContain('authentik_core.add_user_to_group');
+    expect(new Set(PROVISIONER_PERMISSIONS).size).toBe(PROVISIONER_PERMISSIONS.length);
+  });
+
+  test('a restart converges without creating anything again', async () => {
+    await new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG).provision(OIDC_INPUT);
+    const before = rbac.writes().length;
+
+    // A new process against the same Authentik.
+    await new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG).provision({ ...OIDC_INPUT, deploymentId: 'dep-2' });
+
+    const again = rbac.writes().slice(before);
+    // Only the grant is repeated (Authentik adds what is missing); no role, group or membership write.
+    expect(again.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'POST /api/v3/rbac/permissions/assigned_by_roles/role-1/assign/',
+    ]);
+    expect(rbac.roles.size).toBe(1);
+    expect(rbac.groups.size).toBe(1);
+    expect(rbac.groupByName('hola-provisioner')!.users).toEqual([9]);
+  });
+
+  test('an upgraded install keeps its migrated role and gains the named role', async () => {
+    // What a 0.10 install looks like after Authentik 2025.12 migrated the direct
+    // grant: the account and its token exist, and it holds ak-migrated-role--user-9.
+    serviceAccountExists = true;
+    tokenCreated = true;
+    const migrated = rbac.addRole('ak-migrated-role--user-9', ['authentik_core.add_application']);
+    rbac.userRoles.set(9, [migrated.uuid]);
+
+    await new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG).provision(OIDC_INPUT);
+
+    // Left alone (design decision D5): still there, still the account's, unchanged.
+    expect(rbac.roles.get(migrated.uuid)).toBeDefined();
+    expect(rbac.userRoles.get(9)).toEqual([migrated.uuid]);
+    expect([...migrated.permissions]).toEqual(['authentik_core.add_application']);
+    expect(rbac.writes().some((c) => c.path.includes(migrated.uuid))).toBe(false);
+    // And the account now holds the full set through the named role.
+    for (const perm of PROVISIONER_PERMISSIONS) expect(rbac.permissionsOf(9).has(perm)).toBe(true);
+    expect(bootCalls.some((c) => c.path === '/api/v3/core/users/service_account/')).toBe(false);
+  });
+
+  test('finishes an earlier partial run: the role exists, the group does not', async () => {
+    const role = rbac.addRole('hola-provisioner');
+    await new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG).provision(OIDC_INPUT);
+    expect(rbac.roles.size).toBe(1);
+    expect(rbac.groupByName('hola-provisioner')!.roles).toEqual([role.uuid]);
+    expect(rbac.groupByName('hola-provisioner')!.users).toEqual([9]);
+  });
+
+  test('a group that lost the role gets it back, keeping the roles an operator added', async () => {
+    const role = rbac.addRole('hola-provisioner');
+    const other = rbac.addRole('operator-extra');
+    rbac.addGroup('hola-provisioner', [other.uuid], [9]);
+
+    await new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG).provision(OIDC_INPUT);
+
+    const patch = rbac.calls.find((c) => c.method === 'PATCH')!;
+    expect(patch.body).toEqual({ roles: [other.uuid, role.uuid] });
+    expect(rbac.groupByName('hola-provisioner')!.users).toEqual([9]);
+    expect(rbac.calls.some((c) => c.path.endsWith('/add_user/'))).toBe(false);
+  });
+
+  test('a failed grant fails the bootstrap, and a later call retries it', async () => {
+    rbac.failures.set('POST /api/v3/rbac/permissions/assigned_by_roles/role-1/assign/', [400]);
+    const svc = new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG);
+    await expect(svc.provision(OIDC_INPUT)).rejects.toThrow(/assigned_by_roles\/role-1\/assign\/ failed: 400/);
+
+    await svc.provision(OIDC_INPUT);
+    expect(rbac.calls.filter((c) => c.path.endsWith('/assign/')).length).toBeGreaterThan(1);
+    for (const perm of PROVISIONER_PERMISSIONS) expect(rbac.permissionsOf(9).has(perm)).toBe(true);
   });
 
   test('the assigned permission set covers every policy-binding call the group restriction makes', async () => {
     const svc = new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG);
     await svc.provision(OIDC_INPUT);
-    const assign = bootCalls.find((c) => c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/')!;
+    const assign = bootCalls.find((c) => c.path === '/api/v3/rbac/permissions/assigned_by_roles/role-1/assign/')!;
     const perms = assign.body!.permissions as string[];
     // GET list, POST bind, DELETE unbind on /api/v3/policies/bindings/.
     expect(perms).toContain('authentik_policies.view_policybinding');
@@ -1502,15 +1681,18 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
   let seen: Array<{ method: string; path: string; auth?: string; body?: Record<string, unknown> }>;
   let me: unknown;
   let meStatus: number;
-  let assignStatus: number;
   let bindingsStatus: number;
+  let rbac: FakeAuthentikRbac;
+  /** Make the next grant (the role's permission assignment) answer 500. */
+  const failNextGrant = () =>
+    rbac.failures.set('POST /api/v3/rbac/permissions/assigned_by_roles/role-1/assign/', [500]);
 
   beforeEach(() => {
     seen = [];
     me = { user: { pk: 31, username: 'hola-provisioner', is_superuser: false } };
     meStatus = 200;
-    assignStatus = 200;
     bindingsStatus = 200;
+    rbac = new FakeAuthentikRbac('admin-tok');
     originalFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = new URL(typeof input === 'string' ? input : input.toString());
@@ -1519,8 +1701,12 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
       const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
       seen.push({ method, path: url.pathname, auth, body });
       if (method === 'GET' && url.pathname === '/api/v3/core/users/me/') return json(me, meStatus);
-      if (method === 'POST' && url.pathname === '/api/v3/rbac/permissions/assigned_by_users/31/assign/')
-        return json({}, assignStatus);
+      // The grant (roles, the role's permissions, the group and its members) is the
+      // admin token's; the pinned token's own group calls are answered below.
+      if (url.pathname.startsWith('/api/v3/rbac/') || auth === 'Bearer admin-tok') {
+        const answered = rbac.answer(method, url, body, auth);
+        if (answered) return answered;
+      }
       if (url.pathname.startsWith('/api/v3/policies/bindings/')) return json({ results: [] }, bindingsStatus);
       if (method === 'GET' && url.pathname === '/api/v3/flows/instances/') return json({ results: [] });
       if (method === 'GET' && url.pathname.startsWith('/api/v3/flows/instances/')) return json({ pk: 'flow' });
@@ -1539,6 +1725,8 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
   });
 
   const assignCalls = () => seen.filter((c) => c.path.includes('/rbac/permissions/'));
+  /** Every call the grant made: roles, the role's permissions, the group, membership. */
+  const grantCalls = () => seen.filter((c) => c.auth === 'Bearer admin-tok');
 
   /** The restart path: re-provision with the saved ref and a declared group. */
   const restartWithGroups = (cfg: AuthConfig) =>
@@ -1563,14 +1751,35 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
 
     // The account is resolved with the PINNED token (self-service endpoint)...
     expect(seen.find((c) => c.path === '/api/v3/core/users/me/')!.auth).toBe('Bearer pinned-tok');
-    // ...and the grant is made with the ADMIN token, exactly once.
+    // ...and the grant is made with the ADMIN token, exactly once: the account joins
+    // group hola-provisioner, whose role hola-provisioner holds the set.
     expect(assignCalls().length).toBe(1);
     expect(assignCalls()[0].auth).toBe('Bearer admin-tok');
     expect(assignCalls()[0].body!.permissions as string[]).toEqual(expect.arrayContaining(POLICY_PERMS));
+    expect(rbac.groupByName('hola-provisioner')!.users).toEqual([31]);
+    expect(rbac.groupByName('hola-provisioner')!.roles).toEqual([rbac.roleByName('hola-provisioner')!.uuid]);
+    for (const perm of PROVISIONER_PERMISSIONS) expect(rbac.permissionsOf(31).has(perm)).toBe(true);
+    expect(seen.some((c) => c.path.includes('/assigned_by_users/'))).toBe(false);
     // Provisioning calls still use the pinned token, never the admin one.
-    expect(seen.filter((c) => c.path === '/api/v3/core/groups/').every((c) => c.auth === 'Bearer pinned-tok')).toBe(
-      true,
-    );
+    expect(
+      seen
+        .filter((c) => c.path === '/api/v3/core/groups/' && c.auth !== 'Bearer admin-tok')
+        .every((c) => c.auth === 'Bearer pinned-tok'),
+    ).toBe(true);
+    expect(
+      seen
+        .filter((c) => c.auth === 'Bearer admin-tok')
+        .every((c) => c.path.startsWith('/api/v3/rbac/') || c.path.startsWith('/api/v3/core/groups/')),
+    ).toBe(true);
+  });
+
+  test('a pinned account already in the group is not added again on a later start', async () => {
+    const role = rbac.addRole('hola-provisioner', [...PROVISIONER_PERMISSIONS]);
+    rbac.addGroup('hola-provisioner', [role.uuid], [31]);
+    await new RealAuthentikProvisionerService(PINNED_CONFIG).ensureAdminGroup('hola-admins');
+    expect(rbac.writes().map((c) => `${c.method} ${c.path}`)).toEqual([
+      `POST /api/v3/rbac/permissions/assigned_by_roles/${role.uuid}/assign/`,
+    ]);
   });
 
   test('two concurrent first calls share one grant', async () => {
@@ -1583,13 +1792,14 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
   test('skips a superuser pinned token (already holds every permission)', async () => {
     me = { user: { pk: 31, username: 'akadmin', is_superuser: true } };
     await new RealAuthentikProvisionerService(PINNED_CONFIG).ensureAdminGroup('hola-admins');
-    expect(assignCalls().length).toBe(0);
+    expect(grantCalls().length).toBe(0);
   });
 
   test('never grants a non-provisioner account without the opt-in', async () => {
     me = { user: { pk: 31, username: 'some-human-admin', is_superuser: false } };
     await new RealAuthentikProvisionerService(PINNED_CONFIG).ensureAdminGroup('hola-admins');
-    expect(assignCalls().length).toBe(0);
+    expect(grantCalls().length).toBe(0);
+    expect(rbac.groups.size).toBe(0);
   });
 
   test('grants a non-provisioner account when HOLA_AUTHENTIK_RECONCILE_PINNED is set', async () => {
@@ -1599,6 +1809,7 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
     );
     expect(assignCalls().length).toBe(1);
     expect(assignCalls()[0].auth).toBe('Bearer admin-tok');
+    expect(rbac.groupByName('hola-provisioner')!.users).toEqual([31]);
   });
 
   test('without a bootstrap token nothing is self-granted', async () => {
@@ -1607,23 +1818,23 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
       authentikBootstrapToken: undefined,
     }).ensureAdminGroup('hola-admins');
     expect(seen.some((c) => c.path === '/api/v3/core/users/me/')).toBe(false);
-    expect(assignCalls().length).toBe(0);
+    expect(grantCalls().length).toBe(0);
   });
 
   test('users/me failing does not block provisioning and grants nothing', async () => {
     meStatus = 500;
     await new RealAuthentikProvisionerService(PINNED_CONFIG).ensureAdminGroup('hola-admins');
-    expect(assignCalls().length).toBe(0);
+    expect(grantCalls().length).toBe(0);
     expect(seen.some((c) => c.path === '/api/v3/core/groups/')).toBe(true);
   });
 
   test('users/me returning no pk grants nothing', async () => {
     me = { user: {} };
     await new RealAuthentikProvisionerService(PINNED_CONFIG).ensureAdminGroup('hola-admins');
-    expect(assignCalls().length).toBe(0);
+    expect(grantCalls().length).toBe(0);
     me = {};
     await new RealAuthentikProvisionerService(PINNED_CONFIG).ensureAdminGroup('hola-admins');
-    expect(assignCalls().length).toBe(0);
+    expect(grantCalls().length).toBe(0);
   });
 
   test('a failed grant does not block provisioning and is retried only after a cooldown', async () => {
@@ -1631,14 +1842,15 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
     let now = 1_000_000;
     Date.now = () => now;
     try {
-      assignStatus = 500;
+      failNextGrant();
       const svc = new RealAuthentikProvisionerService(PINNED_CONFIG);
       await svc.ensureAdminGroup('hola-admins'); // several api calls, one attempt
       expect(assignCalls().length).toBe(1);
-      assignStatus = 200;
+      expect(rbac.groupByName('hola-provisioner')).toBeUndefined();
       now += 31_000;
       await svc.ensureAdminGroup('hola-admins');
       expect(assignCalls().length).toBe(2);
+      expect(rbac.groupByName('hola-provisioner')!.users).toEqual([31]);
       await svc.ensureAdminGroup('hola-admins'); // succeeded: never again
       expect(assignCalls().length).toBe(2);
     } finally {
@@ -1658,6 +1870,9 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
       expect(err!.message).toContain('HOLA_AUTHENTIK_API_TOKEN');
       expect(err!.message).toContain('GET /api/v3/policies/bindings/');
       expect(err!.message).toContain('set HOLA_AUTHENTIK_BOOTSTRAP_TOKEN');
+      // The manual remedy is a role reached through the group, not a direct grant.
+      expect(err!.message).toContain('add the account to the hola-provisioner group');
+      expect(err!.message).not.toContain('Assign global permission');
       expect(err!.message).toContain('failed: 403:');
       expect(err!.message).not.toContain('403 Forbidden');
     });
@@ -1671,7 +1886,7 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
     });
 
     test('grant attempted and failed: says so, does not suggest setting the bootstrap token', async () => {
-      assignStatus = 500;
+      failNextGrant();
       const err = await restartWithGroups(PINNED_CONFIG);
       expect(err!.message).toContain('that failed');
       expect(err!.message).not.toContain('or set HOLA_AUTHENTIK_BOOTSTRAP_TOKEN');
