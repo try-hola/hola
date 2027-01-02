@@ -12,6 +12,7 @@ import {
   NoneProvisionerService,
   RealAuthentikProvisionerService,
   sameAuthorizationRedirects,
+  sameMembers,
 } from '../../services/core/provisioner';
 
 const CONFIG: AuthConfig = {
@@ -86,10 +87,21 @@ function install(): void {
         pk: `scope-${s}`,
         managed: `goauthentik.io/providers/oauth2/scope-${s}`,
       }));
+      // The polymorphic list answers with the base mapping serializer: no `scope_name`.
+      const base = mappings.map((m) => {
+        const rest = { ...m };
+        delete rest.scope_name;
+        return rest;
+      });
       const name = url.searchParams.get('name');
       return name
-        ? json({ results: mappings.filter((m) => m.name === name) })
-        : paged(url, [...fillerMappings, ...std, ...mappings]);
+        ? json({ results: base.filter((m) => m.name === name) })
+        : paged(url, [...fillerMappings, ...std, ...base]);
+    }
+    const scopeMapping = /^\/api\/v3\/propertymappings\/provider\/scope\/([^/]+)\/$/.exec(p);
+    if (scopeMapping && method === 'GET') {
+      const m = mappings.find((x) => x.pk === scopeMapping[1]);
+      return m ? json(m) : json({ detail: 'nf' }, 404);
     }
     if (p === '/api/v3/propertymappings/provider/scope/' && method === 'POST') {
       const m = { pk: `map-${mappings.length}`, ...body };
@@ -377,6 +389,50 @@ describe('ensureMcpResource', () => {
     expect(app.policy_engine_mode).toBe('all');
   });
 
+  test('the audience mapping is read back from the typed endpoint (the polymorphic list has no scope_name): a settled run rewrites nothing, a changed scope name is restored', async () => {
+    await svc().ensureMcpResource({ resource: RESOURCE, redirectUris: REDIRECTS });
+    const m = mappings.find((x) => x.name === 'hola-mcp-audience')!;
+    calls = [];
+    await svc().ensureMcpResource({ resource: RESOURCE, redirectUris: REDIRECTS });
+    expect(calls.some((c) => c.method === 'GET' && c.path === `/api/v3/propertymappings/provider/scope/${m.pk}/`)).toBe(
+      true,
+    );
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    m.scope_name = 'openid';
+    calls = [];
+    await svc().ensureMcpResource({ resource: RESOURCE, redirectUris: REDIRECTS });
+    expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.path)).toEqual([
+      `/api/v3/propertymappings/provider/scope/${m.pk}/`,
+    ]);
+    expect(m.scope_name).toBe('hola:mcp');
+  });
+
+  // Authentik serializes its many-to-many relations from an unordered query, so the same
+  // members can come back in another order on any read.
+  test('a reordered property_mappings list is not drift and writes nothing', async () => {
+    await svc().ensureMcpResource({ resource: RESOURCE, redirectUris: REDIRECTS });
+    const [first, ...rest] = provider.property_mappings;
+    provider.property_mappings = [...rest, first];
+    calls = [];
+    await svc().ensureMcpResource({ resource: RESOURCE, redirectUris: REDIRECTS });
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    expect(provider.property_mappings).toEqual([...rest, first]);
+  });
+
+  test('an extra or a missing property mapping is drift, restored to exactly the wanted set', async () => {
+    await svc().ensureMcpResource({ resource: RESOURCE, redirectUris: REDIRECTS });
+    const wanted = [...provider.property_mappings];
+    for (const tampered of [[...wanted, 'scope-extra'], wanted.slice(1), [...wanted.slice(1), 'scope-extra']]) {
+      provider.property_mappings = tampered;
+      calls = [];
+      await svc().ensureMcpResource({ resource: RESOURCE, redirectUris: REDIRECTS });
+      const patches = calls.filter((c) => c.method === 'PATCH' && c.path === '/api/v3/providers/oauth2/5/');
+      expect(patches).toHaveLength(1);
+      expect(patches[0]!.body.property_mappings).toEqual(wanted);
+      expect(provider.property_mappings).toEqual(wanted);
+    }
+  });
+
   test('redirect drift under the 2026.x shape: a logout entry, a changed URL or an extra entry is restored to the exact authorization list', async () => {
     await svc().ensureMcpResource({ resource: RESOURCE, redirectUris: REDIRECTS });
     const exact = [{ redirect_uri_type: 'authorization', matching_mode: 'strict', url: REDIRECTS[0] }];
@@ -453,6 +509,23 @@ describe('ensureMcpResource', () => {
     await svc().ensureMcpResource({ resource: RESOURCE, redirectUris: REDIRECTS });
     await svc().ensureMcpResource({ resource: 'https://other.example.test/mcp', redirectUris: REDIRECTS });
     expect(mappings.find((x) => x.name === 'hola-mcp-audience').expression).toContain('other.example.test');
+  });
+});
+
+describe('sameMembers (unordered many-to-many lists)', () => {
+  test('the same members in another order match', () => {
+    expect(sameMembers(['b', 'c', 'a'], ['a', 'b', 'c'])).toBe(true);
+    expect(sameMembers([2, 1], [1, 2])).toBe(true);
+    expect(sameMembers([], [])).toBe(true);
+  });
+  test('an extra, a missing or a substituted member, a repeated member, or a non-list is a difference', () => {
+    expect(sameMembers(['a', 'b', 'c', 'd'], ['a', 'b', 'c'])).toBe(false);
+    expect(sameMembers(['a', 'b'], ['a', 'b', 'c'])).toBe(false);
+    expect(sameMembers(['a', 'b', 'd'], ['a', 'b', 'c'])).toBe(false);
+    expect(sameMembers(['a', 'a', 'b'], ['a', 'b', 'c'])).toBe(false);
+    expect(sameMembers(['1'], [1])).toBe(false);
+    expect(sameMembers(undefined, [])).toBe(false);
+    expect(sameMembers({ 0: 'a' }, ['a'])).toBe(false);
   });
 });
 

@@ -314,6 +314,24 @@ function missingGrantTypes(current: unknown): { grant_types?: string[] } {
 }
 
 /**
+ * Whether a many-to-many list Authentik answered (`property_mappings`,
+ * `jwt_federation_providers`, `grant_types`) holds exactly the wanted members, in any
+ * order. Authentik serializes these relations from an unordered query (neither the
+ * relation nor the related model declares an ordering), so the same members can come
+ * back in another order from one read to the next; only membership is configuration.
+ * An extra or a missing member is still a difference.
+ */
+export function sameMembers(actual: unknown, wanted: ReadonlyArray<string | number>): boolean {
+  if (!Array.isArray(actual) || actual.length !== wanted.length) return false;
+  const have = new Set<unknown>(actual);
+  const want = new Set<unknown>(wanted);
+  return have.size === want.size && [...want].every((member) => have.has(member));
+}
+
+/** The provider fields that are many-to-many relations, compared by {@link sameMembers}. */
+const UNORDERED_PROVIDER_LISTS: ReadonlySet<string> = new Set(['property_mappings', 'jwt_federation_providers']);
+
+/**
  * Whether a provider's `redirect_uris` (as Authentik answers them) are exactly the wanted
  * sign-in redirects, entry by entry and in order. Authentik 2026.x adds a
  * `redirect_uri_type` to every entry, `authorization` unless it is a logout URI; an entry
@@ -1097,16 +1115,14 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     if (application?.provider != null) {
       provider = await this.api<AuthentikOAuth2Provider>('GET', `/api/v3/providers/oauth2/${application.provider}/`);
       const actual = provider as unknown as Record<string, unknown>;
-      const drift = (Object.keys(desired) as Array<keyof typeof desired>).filter((k) =>
-        k === 'redirect_uris'
-          ? !sameAuthorizationRedirects(actual.redirect_uris, desired.redirect_uris)
-          : JSON.stringify(actual[k]) !== JSON.stringify(desired[k]),
-      );
+      const drift = (Object.keys(desired) as Array<keyof typeof desired>).filter((k) => {
+        if (k === 'redirect_uris') return !sameAuthorizationRedirects(actual.redirect_uris, desired.redirect_uris);
+        if (UNORDERED_PROVIDER_LISTS.has(k)) return !sameMembers(actual[k], desired[k] as Array<string | number>);
+        return JSON.stringify(actual[k]) !== JSON.stringify(desired[k]);
+      });
       // Exactly the two grant types (in any order), where Authentik has the setting (2026.5+).
       const grants = provider.grant_types;
-      const grantDrift =
-        Array.isArray(grants) &&
-        (grants.length !== OAUTH_GRANT_TYPES.length || !OAUTH_GRANT_TYPES.every((g) => grants.includes(g)));
+      const grantDrift = Array.isArray(grants) && !sameMembers(grants, OAUTH_GRANT_TYPES);
       if (drift.length > 0 || grantDrift) {
         await this.api('PATCH', `/api/v3/providers/oauth2/${application.provider}/`, {
           ...desired,
@@ -1256,21 +1272,30 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     return (await this.api<{ pk: string }>('POST', '/api/v3/core/groups/', { name })).pk;
   }
 
-  /** Looked up by NAME on the polymorphic endpoint: `?managed=` only accepts existing values (hola#730). */
+  /**
+   * Looked up by NAME on the polymorphic endpoint: `?managed=` only accepts existing values (hola#730).
+   * That endpoint answers with the base mapping serializer, which has no `scope_name`, so the
+   * mapping found there is read back from the typed scope endpoint before it is compared: judged
+   * on the list entry alone it would look drifted on every run and be rewritten each time.
+   */
   private async ensureScopeMappingByName(name: string, scopeName: string, expression: string): Promise<string> {
-    const found = (
-      await this.api<{ results: Array<{ pk: string; name: string; expression?: string; scope_name?: string }> }>(
+    const listed = (
+      await this.api<{ results: Array<{ pk: string; name: string }> }>(
         'GET',
         `/api/v3/propertymappings/all/?name=${encodeURIComponent(name)}`,
       )
     ).results?.find((m) => m.name === name);
     const body = { name, scope_name: scopeName, expression };
-    if (!found) return (await this.api<{ pk: string }>('POST', '/api/v3/propertymappings/provider/scope/', body)).pk;
+    if (!listed) return (await this.api<{ pk: string }>('POST', '/api/v3/propertymappings/provider/scope/', body)).pk;
+    const found = await this.api<{ pk: string; expression?: string; scope_name?: string }>(
+      'GET',
+      `/api/v3/propertymappings/provider/scope/${listed.pk}/`,
+    );
     if (found.expression !== expression || found.scope_name !== scopeName) {
-      await this.api('PATCH', `/api/v3/propertymappings/provider/scope/${found.pk}/`, body);
+      await this.api('PATCH', `/api/v3/propertymappings/provider/scope/${listed.pk}/`, body);
       this.logger.warn('MCP scope mapping drifted; corrected', { name });
     }
-    return found.pk;
+    return listed.pk;
   }
 
   private async ensureExpressionPolicy(name: string, expression: string): Promise<string> {
