@@ -15,7 +15,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   as drift and the MCP provider was patched again. These lists are now compared as sets: an
   extra or a missing entry is still drift. Hola also read the audience mapping's scope name from
   Authentik's general mapping list, which does not include it, so the mapping was rewritten on
-  every run; it now reads the mapping itself before comparing (this PR).
+  every run; it now reads the mapping itself before comparing (#922).
 
 ## 0.11.0-rc.29 (`cli-v0.11.0-rc.29`), 2027-01-01
 
