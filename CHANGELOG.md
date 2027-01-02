@@ -7,7 +7,15 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **A settled MCP OAuth setup no longer rewrites Authentik on every start** (MCP is not shipped
+  yet). Authentik returns a provider's `property_mappings` and `jwt_federation_providers` in no
+  fixed order, and Hola compared them in order, so the same mappings in another order counted
+  as drift and the MCP provider was patched again. These lists are now compared as sets: an
+  extra or a missing entry is still drift. Hola also read the audience mapping's scope name from
+  Authentik's general mapping list, which does not include it, so the mapping was rewritten on
+  every run; it now reads the mapping itself before comparing (this PR).
 
 ## 0.11.0-rc.29 (`cli-v0.11.0-rc.29`), 2027-01-01
 
